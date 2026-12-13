@@ -67,6 +67,7 @@ async function surfaces(): Promise<Surface[]> {
   const { PhoneStep } = await importTsx<typeof import("./app/phone-steps.tsx")>("app/phone-steps.tsx");
   const { MoveProjects } = await importTsx<typeof import("./app/move-projects.tsx")>("app/move-projects.tsx");
   const { ProjectExpandBody } = await importTsx<typeof import("./app/project-expand.tsx")>("app/project-expand.tsx");
+  const { WorkstreamRowList } = await importTsx<typeof import("./app/workstream-lines.tsx")>("app/workstream-lines.tsx");
   const { ThreadFlow } = await importTsx<typeof import("./app/thread-flow.tsx")>("app/thread-flow.tsx");
   const { buildLanes } = await import("./app/lanes.ts");
   const { SettingsView } = await importTsx<typeof import("./app/settings.tsx")>("app/settings.tsx");
@@ -260,6 +261,12 @@ async function surfaces(): Promise<Surface[]> {
       outputs: [],
     },
     threads: [
+      ...(["idle", "done", "waiting"] as const).map((state, i) => ({
+        address: `thread:${PROJECT}:${i + 1}`, num: `#${i + 1}`, threadId: `thr-${i + 1}`,
+        title: ["Prepare release", "Update tests", "Review changes"][i]!,
+        state, stage: (["planning", "shipping", "in review"] as const)[i]!,
+        tooltip: null, waitLabel: null, model: null, outputs: [], threadDeps: [],
+      })),
       {
         address: `thread:${PROJECT}:139`,
         num: "#139",
@@ -365,14 +372,24 @@ async function surfaces(): Promise<Surface[]> {
     },
     {
       name: "thread flow dense badges",
-      at: [1440, 390],
+      at: [1440, 390, 360],
       phone: true,
-      card: "[data-thread-flow]",
+      card: "[data-thread-flow], [data-ws-list]",
       text: ".tf-node-title",
       render: async (w) =>
         h(
           "div",
           { style: { width: w >= 1000 ? 640 : w, padding: 12 } },
+          h(WorkstreamRowList, {
+            slug: PROJECT, phone: w < 500,
+            workstreams: [{
+              id: "build", stage: "building", title: "Prepare the preview", backTo: false,
+              pr: { number: 12345, url: PR_URL, draft: true }, condition: "blocked", conditionTone: "bad",
+              blocked: true, running: false, failed: false, idle: false, needsYou: false, actor: "thread",
+              taskId: null, taskTitle: null, taskColumn: null, threadId: null, address: null,
+              itemId: null, scopeTaskId: null, since: null,
+            }],
+          }),
           h(ThreadFlow, { model: denseFlowModel, phone: w < 500 }),
         ),
     },
@@ -469,7 +486,7 @@ type Finding = { surface: string; at: number | string; problem: string };
 
 async function lay(browser: Browser, s: Surface, at: Width, css: string, bb: { dir: string; head: string }, touchViewport?: Viewport): Promise<{ findings: Finding[]; cards: number; textMin: number | null; audit: unknown }> {
   (globalThis as { __renderPaneWidth?: number }).__renderPaneWidth = at - 2 * (touchViewport?.inset ?? 0);
-  const touch = !!touchViewport || at === 390 || (at === 350 && !!s.phone);
+  const touch = !!touchViewport || at === 390 || ((at === 350 || at === 360) && !!s.phone);
   (globalThis as { __renderPhone?: boolean }).__renderPhone = touch && !!s.phone;
   const { Look } = await importTsx<typeof import("./app/ui.tsx")>("app/ui.tsx");
   const markup = renderToStaticMarkup(h("div", null, h(Look), await s.render(at - 2 * (touchViewport?.inset ?? 0))));
@@ -541,6 +558,25 @@ async function lay(browser: Browser, s: Surface, at: Width, css: string, bb: { d
         textMin = textMin === null ? tw : Math.min(textMin, tw);
         if (tw < min) found.push(`${id}: text column ${tw}px, under ${min}px`);
       }
+      for (const badge of c.querySelectorAll<HTMLElement>('[data-slot="badge"]')) {
+        const box = badge.getBoundingClientRect();
+        if (!box.height) continue;
+        const style = getComputedStyle(badge);
+        if (badge.hasAttribute("data-status-badge") && (!parseFloat(style.borderWidth) || style.borderColor === "rgba(0, 0, 0, 0)")) {
+          found.push(`badge "${badge.textContent}" has no visible border`);
+        }
+        const nodes = document.createTreeWalker(badge, NodeFilter.SHOW_TEXT);
+        for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+          if (!node.textContent?.trim() || node.parentElement?.closest(".sr-only, svg")) continue;
+          const label = node.parentElement!.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const text = range.getBoundingClientRect();
+          if (!text.height) continue;
+          const over = Math.max(Math.max(label.top, box.top) - text.top, text.bottom - Math.min(label.bottom, box.bottom));
+          if (over > 1) found.push(`badge "${node.textContent}" overflows vertically by ${over}px`);
+        }
+      }
       for (const lbl of c.querySelectorAll<HTMLElement>("[data-thread-flow] .tf-node-title, [data-thread-flow] .tf-out-main > span")) {
         const lw = Math.round(lbl.getBoundingClientRect().width);
         if (lw <= 0) found.push(`${id}: flow label ${name(lbl)} collapsed to ${lw}px`);
@@ -608,7 +644,7 @@ async function main() {
       const sizes: (Viewport | undefined)[] = s.phone ? [undefined, ...TOUCH_VIEWPORTS] : [undefined];
       for (const touchViewport of sizes) for (const at of touchViewport ? [touchViewport.width] : s.at) {
         const r = await lay(browser, s, at, css, bb, touchViewport);
-        const height = touchViewport?.height ?? (at === 390 || (at === 350 && s.phone) ? 844 : 900);
+        const height = touchViewport?.height ?? (at === 390 || ((at === 350 || at === 360) && s.phone) ? 844 : 900);
         console.log(`${r.findings.length ? "FAIL" : "ok  "} ${s.name} @chromium ${at}x${height}: ${r.cards} card(s), narrowest text ${r.textMin ?? "-"}px`);
         findings.push(...r.findings);
       }

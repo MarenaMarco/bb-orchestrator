@@ -500,6 +500,7 @@ export function buildThreadFlow({
 
 export const threadFlowCss = `
 [data-thread-flow] {
+  --text-xs: .75rem;
   container-type: inline-size;
   container-name: tflow;
   display: flex;

@@ -71,8 +71,9 @@ export const statusBadgeCss = `
   --sb-c: var(--sb-idle);
   color: var(--muted-foreground);
   background: var(--muted);
-  border-color: transparent;
-  white-space: nowrap;
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  white-space: normal;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 [data-status-badge="planning"] { --sb-c: var(--sb-planning); }

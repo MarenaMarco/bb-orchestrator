@@ -47,6 +47,7 @@ export function workstreamPrMeta(title: string, pr: Workstream["pr"]): string {
 
 export const workstreamCss = workstreamRailCss + `
 [data-ws-list] {
+  --text-xs: .75rem;
   container-type: inline-size;
   container-name: wslist;
   display: flex;
@@ -56,9 +57,8 @@ export const workstreamCss = workstreamRailCss + `
   --ws-done: ${css(KIND_TONES.done)};
   --ws-badge-col: 138px;
 }
-[data-ws-list] .ws-stg,
-[data-ws-list] .ws-stg[data-status-badge] {
-  width: 84px;
+[data-ws-list] .ws-stg {
+  width: calc(5em + 30px);
   justify-content: center;
   padding-inline: 6px;
   color: var(--foreground);
@@ -80,7 +80,7 @@ export const workstreamCss = workstreamRailCss + `
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--orch-wash);
+  background: color-mix(in srgb, var(--foreground) 16%, transparent);
   transform-origin: left center;
 }
 [data-ws-list] .ws-stg > :not(.ws-stg-bar) {
@@ -573,7 +573,6 @@ function ConditionText({
     <StatusBadge
       status={status}
       className="ws-cond"
-      labelClassName="min-w-0 truncate"
       title={text}
       data-tone={tone}
       data-pulse={pulse}
