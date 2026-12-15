@@ -19,10 +19,11 @@ export const SYNTHETIC_PROJECTS = [
   { slug: "quartz-yard", priority: "low", needs: 0, activityOffset: 15 },
 ];
 
-export const EXCLUDED_PROJECTS = ["held-archive-bay", "quiet-ember-dock", "scoping-prism-lab"];
+export const EXCLUDED_PROJECTS = ["held-archive-bay", "quiet-ember-dock"];
 
 export const EXPECTED_PRESET_ORDERS = {
   priority: [
+    "scoping-prism-lab",
     "zinnia-grid",
     "birch-relay",
     "synthetic-lantern-observatory-sixty-char-project-slug-name01",
@@ -51,6 +52,7 @@ export const EXPECTED_PRESET_ORDERS = {
     "juniper-bay",
     "maple-press",
     "quartz-yard",
+    "scoping-prism-lab",
     "synthetic-harbor-beacon-telemetry-sixty-char-project-slug-03",
     "synthetic-lantern-observatory-sixty-char-project-slug-name01",
     "synthetic-meadow-compass-workshop-sixty-char-project-slug-02",
@@ -59,6 +61,7 @@ export const EXPECTED_PRESET_ORDERS = {
   needs_you: [
     "amber-loom",
     "cedar-forge",
+    "scoping-prism-lab",
     "zinnia-grid",
     "birch-relay",
     "synthetic-lantern-observatory-sixty-char-project-slug-name01",
@@ -89,6 +92,7 @@ export const EXPECTED_PRESET_ORDERS = {
     "indigo-mill",
     "quartz-yard",
     "zinnia-grid",
+    "scoping-prism-lab",
   ],
 };
 
@@ -170,7 +174,6 @@ export function seedReorderDb(dbPath) {
     raw.prepare(`UPDATE decisions SET updated_at = ? WHERE project = ? AND updated_at > ?`).run(activityAt, p.slug, activityAt);
   }
 
-  // Seed one held, one quiet, and one scoping project so the gate exercises section partitioning.
   now = base + 5_000;
   engine.ensureProject("held-archive-bay", null);
   engine.setPriority("held-archive-bay", "urgent");
@@ -200,5 +203,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const dbPath = process.argv[2];
   if (!dbPath) throw new Error("Usage: node test/e2e/seed-reorder.mjs <path/to/data.db>");
   seedReorderDb(dbPath);
-  console.log(JSON.stringify({ seeded: SYNTHETIC_PROJECTS.length, excluded: EXCLUDED_PROJECTS, expected: EXPECTED_PRESET_ORDERS }));
+  console.log(JSON.stringify({ seeded: EXPECTED_PRESET_ORDERS.alpha.length, excluded: EXCLUDED_PROJECTS, expected: EXPECTED_PRESET_ORDERS }));
 }

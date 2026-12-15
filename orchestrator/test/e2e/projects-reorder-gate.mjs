@@ -1,7 +1,7 @@
 import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { checkBase } from "./live-guard.ts";
-import { EXCLUDED_PROJECTS, EXPECTED_PRESET_ORDERS, SYNTHETIC_PROJECTS } from "./seed-reorder.mjs";
+import { EXCLUDED_PROJECTS, EXPECTED_PRESET_ORDERS } from "./seed-reorder.mjs";
 
 const argv = process.argv.slice(2);
 const flag = (name) => {
@@ -14,7 +14,6 @@ if (out) mkdirSync(out, { recursive: true });
 const { chromium } = await import("playwright-core");
 
 const expected = EXPECTED_PRESET_ORDERS;
-const YOUR_MOVE_SLUGS = new Set(["amber-loom", "cedar-forge"]);
 const failures = [];
 const pageErrors = [];
 const consoleErrors = [];
@@ -27,6 +26,7 @@ const check = (name, ok, detail = {}) => {
 };
 
 const sameOrder = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const allReorderable = (slugs) => sameOrder([...slugs].sort(), expected.alpha);
 
 const browser = await chromium.launch({ args: ["--disable-dev-shm-usage"] });
 
@@ -82,8 +82,9 @@ async function openPage(viewport, phone = false, recordDir = null) {
   return { ctx, p };
 }
 
+const dialogRows = (p) => p.locator("[data-reorder-dialog] [data-reorder-row]");
 const dialogSlugs = (p) =>
-  p.locator("[data-reorder-row]").evaluateAll((els) => els.map((e) => e.getAttribute("data-reorder-row")));
+  dialogRows(p).evaluateAll((els) => els.map((e) => e.getAttribute("data-reorder-row")));
 
 const listSlugs = (p) =>
   p.locator("[data-move-row]").evaluateAll((els) => els.map((e) => e.getAttribute("data-move-row")));
@@ -95,7 +96,7 @@ async function openReorder(p, expectedKind) {
   await p.locator("[data-reorder-open]").first().click();
   const opened = await p.locator(`[data-reorder-dialog="${expectedKind}"]`).waitFor({ timeout: 15000 }).then(() => true, () => false);
   if (!opened) return false;
-  await p.locator("[data-reorder-row]").first().waitFor({ timeout: 15000 });
+  await dialogRows(p).first().waitFor({ timeout: 15000 });
   await p.waitForTimeout(650);
   return true;
 }
@@ -110,7 +111,7 @@ async function resetOrder(p, expectedKind) {
 
 async function dragRowToTop(p, index, touch) {
   const list = p.locator("[data-reorder-list]");
-  const row = p.locator("[data-reorder-row]").nth(index);
+  const row = dialogRows(p).nth(index);
   await row.scrollIntoViewIfNeeded();
   await p.waitForTimeout(150);
   const handle = row.locator("[data-reorder-handle]");
@@ -160,8 +161,8 @@ async function runWidth(cfg) {
 
   const initialList = await listSlugs(p);
   record(
-    "shows all 15 active projects in main list (held/quiet/scoping stay in their sections)",
-    initialList.length === SYNTHETIC_PROJECTS.length && EXCLUDED_PROJECTS.every((s) => !initialList.includes(s)),
+    "main list includes scoping and excludes held and quiet projects",
+    allReorderable(initialList),
     { count: initialList.length },
   );
 
@@ -182,8 +183,8 @@ async function runWidth(cfg) {
   const shownInDialog = await dialogSlugs(p);
   const excludedAttr = await p.locator("[data-reorder-excluded]").getAttribute("data-reorder-excluded");
   record(
-    "dialog lists 15 active projects and excludes held, quiet, and scoping",
-    shownInDialog.length === SYNTHETIC_PROJECTS.length && EXCLUDED_PROJECTS.every((s) => !shownInDialog.includes(s)) && excludedAttr === "3",
+    "dialog includes scoping and excludes held and quiet projects",
+    allReorderable(shownInDialog) && excludedAttr === String(EXCLUDED_PROJECTS.length),
     { count: shownInDialog.length, excludedAttr },
   );
 
@@ -203,7 +204,7 @@ async function runWidth(cfg) {
     el.scrollTop = before;
     return { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, moved: after > before + 20 };
   });
-  record("15-project list scrolls inside dialog/sheet", !!scrollInfo && scrollInfo.scrollHeight > scrollInfo.clientHeight + 20 && scrollInfo.moved, scrollInfo ?? {});
+  record("project list scrolls inside dialog/sheet", !!scrollInfo && scrollInfo.scrollHeight > scrollInfo.clientHeight + 20 && scrollInfo.moved, scrollInfo ?? {});
 
   if (phone) {
     const minTarget = await p.evaluate(() => {
@@ -229,7 +230,6 @@ async function runWidth(cfg) {
     record("phone targets >= 44px", !!minTarget && minTarget.minH >= 43.5 && minTarget.minIconW >= 43.5, minTarget ?? {});
   }
 
-  // 1. Drag 12th project to 1st (mouse on desktop, touch on phone)
   const beforeDrag = await dialogSlugs(p);
   const slug12 = beforeDrag[11];
   await dragRowToTop(p, 11, phone);
@@ -241,7 +241,6 @@ async function runWidth(cfg) {
     { slug12, first: afterDrag[0], customActive },
   );
 
-  // 2. Move with Down and Up buttons
   const topSlug = afterDrag[0];
   await p.locator(`[data-reorder-down="${topSlug}"]`).click();
   const afterDown = await dialogSlugs(p);
@@ -252,9 +251,8 @@ async function runWidth(cfg) {
     afterUp0: afterUp[0],
   });
 
-  // 3. Move by keyboard on focused row
   const kbSlug = afterUp[2];
-  const kbRow = p.locator(`[data-reorder-row="${kbSlug}"]`);
+  const kbRow = p.locator(`[data-reorder-dialog] [data-reorder-row="${kbSlug}"]`);
   await kbRow.scrollIntoViewIfNeeded();
   await kbRow.focus();
   await p.keyboard.press("ArrowUp");
@@ -269,7 +267,6 @@ async function runWidth(cfg) {
     afterKeyDown2: afterKeyDown[2],
   });
 
-  // 4. Pick each preset and check against hard-coded expected orders
   for (const preset of ["needs_you", "recent", "priority", "alpha"]) {
     await p.locator(`[data-reorder-preset="${preset}"]`).click();
     await p.waitForTimeout(150);
@@ -280,7 +277,6 @@ async function runWidth(cfg) {
     });
   }
 
-  // 5. Switch to Custom via drag (12th -> 1st from alpha), Save, reload, verify Projects list
   const alphaOrder = await dialogSlugs(p);
   const savedFirst = alphaOrder[11];
   await dragRowToTop(p, 11, phone);
@@ -292,8 +288,11 @@ async function runWidth(cfg) {
   const checkListMatches = async () => {
     await p
       .waitForFunction(
-        (first) => document.querySelector("[data-move-row]")?.getAttribute("data-move-row") === first,
-        expectedSaved[0],
+        (slugs) => {
+          const rows = document.querySelectorAll("[data-move-row]");
+          return rows.length === slugs.length && slugs.every((slug, i) => rows[i].dataset.moveRow === slug);
+        },
+        expectedSaved,
         { timeout: 10000 },
       )
       .catch(() => {});
@@ -314,7 +313,6 @@ async function runWidth(cfg) {
     await p.screenshot({ path: join(out, `${shotPrefix}-reordered.png`) });
   }
 
-  // 6. Cancel via Cancel button, Esc, and outside click — verify nothing moved
   for (const way of ["Cancel button", "Escape", "outside click"]) {
     await openReorder(p, expectedKind);
     await p.locator('[data-reorder-preset="priority"]').click();

@@ -6,10 +6,11 @@ const FILES = [
   "desktop-projects.tsx", "projects-rail.tsx", "project-expand.tsx", "pathways.tsx", "two-pane.tsx",
   "cc-lines.tsx", "direct-line.tsx", "ref-text.tsx",
   "agent-bits.tsx", "mon.tsx", "status-bar.tsx", "ui.tsx", "pins.tsx",
-  "project-colour.ts",
+  "project-colour.ts", "thread-flow.tsx", "row-icons.ts",
   ...readdirSync(new URL("../app/ui/", import.meta.url)).filter((f) => /\.tsx?$/.test(f)).map((f) => `ui/${f}`),
 ];
 const BAR = /border-?left|borderLeft|border-?inline-?start|borderInlineStart|\bborder-[ls](?:-|\b)|inset\s+-?[1-9][\d.]*px\s+0/;
+const ACCENT_EDGE = /\b(?:border|outline|box-shadow)(?:-color)?\s*:[^;}]*--orch-project-accent/;
 
 test("app/ui is read", () => assert.ok(FILES.includes("ui/button.tsx") && FILES.includes("ui/card.tsx"), "the shadcn components are in the list"));
 
@@ -27,8 +28,9 @@ const EDGES: Record<string, string[]> = {
 };
 
 for (const f of FILES) {
-  test(`${f}: no left border or vertical bar`, () => {
+  test(`${f}: no vertical bar or project accent outline`, () => {
     const src = readFileSync(new URL(`../app/${f}`, import.meta.url), "utf8");
+    assert.doesNotMatch(src, ACCENT_EDGE);
     const hits = src.split("\n").filter((l) => BAR.test(l) && !/^\s*(\/\/|\/\*|\*)/.test(l) && !(EDGES[f] ?? []).includes(l.trim()));
     assert.deepEqual(hits, [], `${f} draws a vertical bar`);
   });
