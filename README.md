@@ -263,6 +263,25 @@ skipped. **Schedule** (every 65 minutes) and **Auto** (adds your own PRs with pa
 turn it off in the plugin settings. With dry-run off, **Run now** shows the PR and the exact comment, and posts only
 when you confirm. Agents can read the queue but can't change it.
 
+### PR feedback
+
+`prFeedback` is **off by default**. On, each PR check also reads the pull requests the Orchestrator already tracks (an
+open PR wait, or the work board's links) and tells the owning project's lead what GitHub says, once per event: a change
+request from a person or the code-review bot with the whole review text and its inline comments; a person's approval, one
+line per reviewer and commit, with what still blocks; a required check that went red, with the failing check names and
+pages; merge conflicts with the base branch; a pull request left stuck 45 minutes with nothing working on it; and
+readiness at a head, with the evidence it rests on. The first read of each pull request only records what is already
+there, a held project holds the reports instead of losing them, and a rate-limited GitHub pauses the new reads rather
+than retrying blindly. It reads with the machine's own `gh` login and never writes: no comments, labels, review
+requests, fixes or merges.
+
+```sh
+bb plugin config orchestrator set prFeedback true
+```
+
+See [orchestrator/docs/pr-feedback.md](orchestrator/docs/pr-feedback.md) for the rules, the bounds and what it costs,
+and [the baseline](orchestrator/docs/pr-feedback-baseline.md) for the features and rules this port builds on.
+
 ## Development
 
 ```sh

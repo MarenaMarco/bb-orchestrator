@@ -38,6 +38,7 @@ import type { WaitView } from "./watchers.ts";
 import { canMarkOwnerBlocker, decodeStatus, type LeadStatus, normalizeStatus, sameWait, type StatusParams, STATUS_STALE_MS, statusLine } from "./status.ts";
 import { addressTask, assignTasks, linkCardPrs, linkDeliverablePrs, linkPr, prKey as prUrlKey, resolveTaskRef, taskRow, TaskError, waitTask, type TaskRow as WorkTaskRow } from "./tasks.ts";
 import { type Gathered, gatherForTick, prHolderProject, prStateKey, prStates, type PrState, readBoard, settleColumns, shippedLog } from "./work-board.ts";
+import { parseRecord as parseFeedbackRecord, type FbEvent, type FbNotice, type FbRecord, type FeedbackTarget } from "./pr-feedback.ts";
 import { COLUMN_LABEL, type BoardColumn, type OwnerActionWrite, type WorkBoard } from "../contract.ts";
 import { confirmDrop, fileItem, type FileKind, markStaleFlagged, mergeTask, restoreTask, staleNotice, staleTasks, type StaleTask, type TidyAction, tidyList, TidyRefusal } from "./board-tidy.ts";
 import { backfillEvents, buildHistory, buildSummary, logEvent, logSince, SUMMARY_DONE_MS, type DecisionLite, type EventIn, type EventRow, type HistoryInput, type ProjectHistory, type ProjectSummary, type SummaryInput } from "./history.ts";
@@ -830,6 +831,13 @@ export function checkMatch(raw: unknown): RuleMatch {
 const NEXT_MOVES_SQL = `SELECT id, state, outcome, note, closed_at FROM items WHERE kind = 'deliverable.next'`;
 
 export type CompactAnchor = { seq: number; kind: "thread" | "item"; createdAt: number | null };
+
+export type DeferredPrNotice = {
+  url: string;
+  recipient: string;
+  covers: FbEvent["kind"][];
+  send(): void;
+};
 
 export class Engine {
   private _settings: Settings;
@@ -6668,7 +6676,7 @@ export class Engine {
    * the thread reported from another branch (core/pr-links.ts) links it quietly, with no Board row, notice or log line,
    * since it is old news to the thread that opened it; its later changes are news as any PR's are.
    */
-  prSeen(a: Agent, environmentId: string, res: PrResult, { injected = false, linking = false } = {}): boolean {
+  prSeen(a: Agent, environmentId: string, res: PrResult, { injected = false, linking = false, deferNotice }: { injected?: boolean; linking?: boolean; deferNotice?: (notice: DeferredPrNotice) => void } = {}): boolean {
     // the environment's PRs are its live holder's: a handoff successor shares the environment, and an unchanged reading
     // below writes nothing, so the rows kept naming the retired predecessor. Quiet: the PR didn't change.
     this.db.prepare(`UPDATE prs SET thread_id = ? WHERE environment_id = ? AND thread_id <> ?`).run(a.threadId, environmentId, a.threadId);
@@ -6740,10 +6748,92 @@ export class Engine {
       const label = injected ? " [injected]" : "";
       this.boardAdd("prstate", a.address, a.project, `${a.address}: ${what}${label}`, pr.url, pr.url);
       const body = `${a.address}: ${what}${label} ${pr.url}`;
-      if (a.role === "thread" && this.agentByAddress(`lead:${a.project}`)) this.put({ recipient: `lead:${a.project}`, sender: "orchestrator", kind: "notice", ref: pr.url, body, needsAck: false });
+      const recipient = `lead:${a.project}`;
+      if (a.role === "thread" && this.agentByAddress(recipient)) {
+        const send = () => { this.put({ recipient, sender: "orchestrator", kind: "notice", ref: pr.url, body, needsAck: false }); };
+        const covers: FbEvent["kind"][] = [];
+        // A state change or merge-queue change has its own meaning. Keep those notices even if feedback is available.
+        if (was && was[2] === pr.state && !settled && was[6] === (queued ? "queued" : "")) {
+          if (ready) covers.push("ready");
+          else {
+            if (checks === "failing" && old?.checks !== checks) covers.push("red");
+            if (merge === "conflicts" && was[5] !== merge) covers.push("conflict");
+            if (review === "approved" && was[4] !== review) covers.push("approval");
+            if (review === "changes_requested" && was[4] !== review) covers.push("review");
+            const unrelated = (was[3] !== (checks ?? "") && !covers.includes("red")) ||
+              (was[5] !== (merge ?? "") && !covers.includes("conflict")) ||
+              (was[4] !== (review ?? "") && !covers.includes("approval") && !covers.includes("review"));
+            if (unrelated) covers.length = 0;
+          }
+        }
+        if (deferNotice && covers.length > 0) deferNotice({ url: pr.url, recipient, covers, send });
+        else send();
+      }
       if ((pr.state === "merged" || ready) && this.agentByAddress("cos")) this.put({ recipient: "cos", sender: "orchestrator", kind: "notice", ref: pr.url, body, needsAck: false });
       this.ports.changed();
       return true;
+    });
+  }
+
+  // ---------------------------------------------------------------- PR feedback (opt-in: prFeedback)
+
+  /** Existing PR waits and work-board links. A wait takes precedence over a board association. */
+  feedbackTargets(): FeedbackTarget[] {
+    const found = new Map<string, { url: string; projects: string[]; active: boolean }>();
+    const add = (raw: string | null, project: string | null, active = false) => {
+      const url = raw ? prUrlKey(raw) : "";
+      if (!PR_URL_RE.test(url) || !project) return;
+      const key = prStateKey(url);
+      const had = found.get(key);
+      if (!had) {
+        found.set(key, { url, projects: [project], active });
+        return;
+      }
+      if (!had.projects.includes(project)) had.projects.push(project);
+      had.active ||= active;
+    };
+    for (const w of this.db.prepare(`SELECT w.pr_url AS url, a.project, a.status FROM waits w JOIN agents a ON a.address = w.owner AND a.retired_at IS NULL WHERE w.closed_at IS NULL ORDER BY w.rowid`).all() as { url: string; project: string | null; status: string }[])
+      add(w.url, w.project, w.status === "active");
+    const board = this.db.prepare(`SELECT p.url AS url, a.project, a.status FROM prs p JOIN agents a ON a.thread_id = p.thread_id WHERE p.state IN ('open','draft') AND a.retired_at IS NULL ORDER BY p.seen_at DESC, p.rowid`).all() as { url: string; project: string | null; status: string }[];
+    const links = this.db.prepare(`SELECT l.url, l.project, a.status FROM task_prs l JOIN tasks t ON t.id = l.task LEFT JOIN task_pr_owners o ON o.task = l.task AND o.url = l.url LEFT JOIN agents a ON a.address = o.by AND a.retired_at IS NULL WHERE t.state <> 'dropped' ORDER BY l.first_at, l.rowid`).all() as { url: string; project: string; status: string | null }[];
+    for (const row of [...board, ...links]) add(row.url, row.project, row.status === "active");
+    const current = prStates(this.db, new Map(), [...found.values()].map((r) => r.url));
+    const out: FeedbackTarget[] = [];
+    for (const [key, t] of found) {
+      const state = current.get(key)?.state;
+      if (state === "closed" || state === "merged") continue;
+      const [project, ...others] = t.projects;
+      const lead = this.agentByAddress(`lead:${project}`);
+      if (!lead) continue;
+      out.push({ url: t.url, project: project!, recipient: lead.address, active: t.active || lead.status === "active", others });
+    }
+    return out;
+  }
+
+  /** One pull request's kept feedback facts (core/pr-feedback.ts), or null when it was never read. */
+  prFeedbackRecord(url: string): FbRecord | null {
+    const r = this.db.prepare(`SELECT json FROM pr_feedback WHERE url = ?`).get(prKey(url)) as { json: string } | undefined;
+    return parseFeedbackRecord(r?.json);
+  }
+
+  /**
+   * Keeps a pull request's facts and enqueues the report it earned, in one transaction: either both are durable or
+   * neither is, so a crash between them can neither lose an event nor report it twice. The item is keyed by the events'
+   * own identities, so a second pull of the same reading (or a restart) finds the item already there and says nothing.
+   * A null record clears the feedback record.
+   */
+  prFeedbackCommit(url: string, record: FbRecord | null, notice: FbNotice | null): Item | null {
+    const key = prKey(url);
+    return tx(this.db, () => {
+      if (record === null) {
+        this.db.prepare(`DELETE FROM pr_feedback WHERE url = ?`).run(key);
+        return null;
+      }
+      this.db.prepare(`INSERT INTO pr_feedback (url, json, updated_at) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`).run(key, JSON.stringify(record), record.updatedAt);
+      if (notice === null) return null;
+      const it = this.put({ recipient: notice.recipient, sender: "orchestrator", kind: "notice", ref: notice.ref, body: notice.body, key: notice.key, needsAck: false, policy: { severity: notice.severity } });
+      this.ports.changed();
+      return it;
     });
   }
 

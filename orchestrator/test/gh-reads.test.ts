@@ -104,6 +104,16 @@ test("every gh call is a fixed, read-only argument list: only search, pr view, p
   }
 });
 
+test("feedback sends one fixed query for thread resolution and separate validated PR arguments", () => {
+  const first = ghArgs.feedbackThreads(PR);
+  const second = ghArgs.feedbackThreads(ELSEWHERE);
+  assert.deepEqual(first.slice(0, -1), ["api", "graphql", "-f", "owner=acme-co", "-f", "name=widgets", "-F", "number=7", "-f"]);
+  assert.equal(first.at(-1), second.at(-1), "the URL never enters the query text");
+  assert.match(first.at(-1)!, /^query=query PrFeedback\(/);
+  assert.doesNotMatch(first.at(-1)!, /\bmutation\b/i);
+  assert.throws(() => ghArgs.feedbackThreads(`${PR}?name=mutation`), /pull request URL/);
+});
+
 test("a value that isn't a login, PR URL, repo or branch never reaches gh: it throws first", () => {
   assert.throws(() => ghArgs.openPrs("--web"), /GitHub login/);
   assert.throws(() => ghArgs.openPrs("dev one"), /GitHub login/);
@@ -119,7 +129,7 @@ test("a value that isn't a login, PR URL, repo or branch never reaches gh: it th
 test("the host runs gh with execFile and fixed ghArgs only: no shell, no exec, no command text from outside", () => {
   const src = readFileSync(join(import.meta.dirname, "..", "open-prs", "host.ts"), "utf8");
   assert.match(src, /import \{ execFile \} from "node:child_process"/);
-  assert.doesNotMatch(src, /\bexec\(|execSync|spawn|shell:\s*true|graphql/i);
+  assert.doesNotMatch(src, /\bexec\(|execSync|spawn|shell:\s*true/i);
   const calls = [...src.matchAll(/(?<!function )\bgh\(([^)]*\))/g)].map((m) => m[1]);
   assert.ok(calls.length >= 5);
   for (const c of calls) assert.match(c!, /^ghArgs\.\w+\(/, `every gh() call takes a ghArgs list: ${c}`);

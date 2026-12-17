@@ -19,6 +19,8 @@ import {
   type RawPr,
 } from "../core/open-prs.ts";
 import { redact } from "../cloud/core/mask.ts";
+import { WATCHED_BOTS } from "../core/pr-feedback.ts";
+import { assembleFeedback, flattenPages, parseFeedbackContext, parseFeedbackChecks, parseFeedbackComments, parseFeedbackPr, parseFeedbackReviews, isRateLimitText, requiredContextsOf, type FbReading } from "../core/pr-feedback-read.ts";
 
 const GH_TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})/g;
 const clean = (e: unknown) => new Error(redact((e instanceof Error ? e.message : String(e)).replace(GH_TOKEN, "[redacted]")));
@@ -93,6 +95,40 @@ export const prHandlers = {
   "prs.area": async ({ repo }: { repo: string }) => parseRepoArea(await codeowners(repo), await gh(ghArgs.merged(repo))),
   // one PR wait's own reading, by URL
   "prs.wait": async ({ url }: { url: string }): Promise<BbPrReading> => parseWaitReading(await gh(ghArgs.wait(url))),
+  "prs.feedback": async ({ url }: { url: string }): Promise<FbReading> => {
+    // Keep CLI failures in the result so a rate limit does not trigger host fallback.
+    let rateLimit: string | null = null;
+    const unavailable = (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (isRateLimitText(message)) rateLimit = message;
+      return null;
+    };
+    const pr = parseFeedbackPr(await gh(ghArgs.feedbackPr(url)).catch(unavailable));
+    if (pr === null) return { outcome: "unavailable", message: rateLimit ?? "GitHub gave no pull request" };
+    const head = pr.head;
+    const [reviewsRaw, commentsRaw, contextRaw, rulesRaw, checkRuns, statuses] = await Promise.all([
+      gh(ghArgs.feedbackReviews(url)).catch(unavailable),
+      gh(ghArgs.feedbackComments(url)).catch(unavailable),
+      gh(ghArgs.feedbackThreads(url)).catch(unavailable),
+      pr.base === "" ? null : gh(ghArgs.rules(pr.repo, pr.base)).catch(unavailable),
+      head === null ? null : gh(ghArgs.feedbackCheckRuns(pr.repo, head)).catch(unavailable),
+      head === null ? null : gh(ghArgs.feedbackStatuses(pr.repo, head)).catch(unavailable),
+    ]);
+    if (rateLimit !== null) return { outcome: "unavailable", message: rateLimit };
+    const context = parseFeedbackContext(contextRaw, head, pr.base);
+    const rules = requiredContextsOf(rulesRaw);
+    const required = {
+      required: [...new Set([...rules.required, ...(context?.legacy?.required ?? [])])],
+      complete: rules.complete && context?.legacy != null,
+    };
+    return assembleFeedback({
+      pr, context,
+      reviews: parseFeedbackReviews(flattenPages(reviewsRaw), WATCHED_BOTS),
+      comments: parseFeedbackComments(flattenPages(commentsRaw)),
+      checks: head === null ? null : parseFeedbackChecks(head, checkRuns, statuses, required),
+      requiredApprovals: required.complete ? Math.max(parseRequired(rulesRaw) ?? 0, context?.legacy?.approvals ?? 0) : null,
+    });
+  },
   "prs.pathways": async ({ url }: { url: string }): Promise<BbPrReading> => {
     const data = await gh(ghArgs.pathwaysWait(url));
     const base = data && typeof data === "object" && "baseRefName" in data && typeof data.baseRefName === "string" ? data.baseRefName : null;
