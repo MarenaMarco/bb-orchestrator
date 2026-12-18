@@ -105,10 +105,7 @@ import { createSilentThreadChecker } from "./core/silent-threads.ts";
 import { type CreatedThread, IntentRunner, type IntentResult, intentKey, threadCreateIdempotency } from "./core/keyed-spawn.ts";
 import { autoUnderLead, type BbNotify } from "./core/notify-level.ts";
 import { readThreadPrs } from "./core/pr-links.ts";
-import { prFeedbackPass } from "./core/pr-feedback-pass.ts";
-import type { DeferredPrNotice } from "./core/engine.ts";
-import type { FbEvent } from "./core/pr-feedback.ts";
-import { prStateKey } from "./core/work-board.ts";
+import { FEEDBACK_PASS_BUDGET_MS, prFeedbackPass } from "./core/pr-feedback-pass.ts";
 import { createGhPause } from "./core/gh-pause.ts";
 import { AlarmState, describe as describeAlarm, sample, type Snapshot, type Thresholds } from "./core/host.ts";
 import {
@@ -244,8 +241,8 @@ export default async function plugin(bb: BbPluginApi) {
     memorySearch: { type: "string", label: "memory-search command (empty: the config's memory.search)", default: "" },
     prPollMinutes: { type: "number", label: "Check PRs every (minutes); 0 = never", default: 5 },
     prFeedback: { type: "boolean",
-      label: "PR feedback for project leads",
-      description: "Report standing change requests, approvals, red required checks, conflicts, idle blocked pull requests and head-specific readiness in the lead's inbox. Covers PRs already tracked by waits or the work board, using read-only GitHub access.",
+      label: "PR feedback for the thread or lead doing the work",
+      description: "Send one digest per pass about the pull requests the Orchestrator tracks: a standing change request with its whole review text and inline comments, a red required check, a merge conflict, and a pull request left stuck with nothing working on it. It goes to the live thread that owns the pull request, or to its project's lead when no thread claims it within about an hour. Approvals and readiness stay with the existing PR notices. Read-only GitHub access.",
       default: false,
     },
     retentionDays: { type: "number", label: "Delete finished mail, settled cards, closed PR waits, Board rows and Steward alarms older than (days); 0 = keep forever", description: "Only what is finished goes: open cards and mail, and anything they still point at, stay whatever their age. Agents, projects, deliverables, outputs, rules and pins are never deleted.", default: 0 },
@@ -313,6 +310,8 @@ export default async function plugin(bb: BbPluginApi) {
   });
   await retireClearSetting(retired, (m) => bb.log.warn(m));
   let cfg = await settings.get();
+  // Bumped whenever `prFeedback` changes: a pass that started under the old value may not write anything.
+  let feedbackEpoch = 0;
   let lastPack: { text: string; pack: Settings["personas"] } = { text: "null", pack: null };
   const loadPack = (path: string): Settings["personas"] => {
     let pack: Settings["personas"] = null;
@@ -536,7 +535,16 @@ export default async function plugin(bb: BbPluginApi) {
   settings.onChange((next) => {
     if (next.pushNeedsYou && !cfg.pushNeedsYou) void resumePush().catch(logUnlessDisposed("push: resume"));
     const notifyFlip = next.notifyOnlyOrchestrator !== cfg.notifyOnlyOrchestrator;
+    const feedbackFlip = next.prFeedback !== cfg.prFeedback;
     cfg = next;
+    if (feedbackFlip) {
+      feedbackEpoch++;
+      // Turning it off leaves no fact behind, and a pass already reading writes nothing under the new epoch.
+      if (next.prFeedback !== true) {
+        const cleared = engine.prFeedbackClear();
+        bb.log.info(`pr feedback: off; cleared ${cleared} kept pull request record(s)`);
+      }
+    }
     reviewQueue.changed();
     changed(EVERYTHING);
     const before = engine.settings;
@@ -1158,7 +1166,7 @@ export default async function plugin(bb: BbPluginApi) {
     return (await bb.sdk.plugins.callRpc({ pluginId: "bb--github-pr-status", method: "pullRequests", input: { keys: envIds.slice(0, 200) }, outputSchema: z.record(z.string(), z.any()) })) as Record<string, PrResult>;
   }
 
-  async function prPass(fake: Record<string, PrResult> | null, signal?: AbortSignal, seen?: PrResult[], byEnv?: Map<string, PrResult>, deferNotice?: (notice: DeferredPrNotice) => void): Promise<string> {
+  async function prPass(fake: Record<string, PrResult> | null, signal?: AbortSignal, seen?: PrResult[], byEnv?: Map<string, PrResult>): Promise<string> {
     const live = engine.agents().filter((a) => a.role === "thread" || a.role === "lead");
     for (const a of live) {
       if (signal?.aborted) return "stopped";
@@ -1177,7 +1185,7 @@ export default async function plugin(bb: BbPluginApi) {
     const changedFor: string[] = [];
     for (const a of agents) {
       const r = res[a.environmentId!];
-      if (r && engine.prSeen(a, a.environmentId!, r, { injected: !!fake, deferNotice })) changedFor.push(a.address);
+      if (r && engine.prSeen(a, a.environmentId!, r, { injected: !!fake })) changedFor.push(a.address);
     }
     if (changedFor.length) await flush();
     const summary = agents.map((a) => `${a.address}: ${res[a.environmentId!]?.outcome ?? "no reading"}`).join("; ");
@@ -3208,6 +3216,49 @@ export default async function plugin(bb: BbPluginApi) {
   const prFeedbackAttempts = new Map<string, number>();
   const prFeedbackPause = createGhPause({ now: () => Date.now(), log: (m) => bb.log.warn(m) });
 
+  /**
+   * The opt-in PR feedback reads GitHub in its own service, at the PR poll's interval, so a slow or paused read never
+   * holds the five-second clock. One pass at a time, bounded by its own budget and by the stop signal; its facts and its
+   * reports are written together, and only while the setting is still on.
+   */
+  let prFeedbackRunning = false;
+  bb.background.service("pr-feedback", {
+    async start(signal) {
+      if (signal.aborted) return;
+      let wasOn = cfg.prFeedback === true;
+      while (!signal.aborted) {
+        const started = Date.now();
+        const epoch = feedbackEpoch;
+        if (cfg.prFeedback === true && cfg.prPollMinutes > 0 && !prFeedbackRunning) {
+          wasOn = true;
+          prFeedbackRunning = true;
+          try {
+            const r = await prFeedbackPass(engine, { read: (url, pass) => openPrs.readFeedback(url, signal, pass) }, {
+              signal,
+              pause: prFeedbackPause,
+              attempts: prFeedbackAttempts,
+              enabled: () => feedbackEpoch === epoch && cfg.prFeedback === true,
+              deadline: started + FEEDBACK_PASS_BUDGET_MS,
+              log: (m) => bb.log.info(m),
+            });
+            if (r.read > 0 || r.reported > 0 || r.failed > 0 || r.skipped > 0 || r.waiting > 0) bb.log.info(`pr feedback: ${r.note}`);
+          } catch (e) {
+            bb.log.warn(`pr feedback: ${errText(e)}`);
+          } finally {
+            prFeedbackRunning = false;
+          }
+        } else if (wasOn && cfg.prFeedback !== true) {
+          // the settings change clears it too; this covers a value that changed without an onChange
+          wasOn = false;
+          const cleared = engine.prFeedbackClear();
+          if (cleared > 0) bb.log.info(`pr feedback: off; cleared ${cleared} kept pull request record(s)`);
+        }
+        const every = Math.max(1, cfg.prPollMinutes > 0 ? cfg.prPollMinutes : 5) * 60_000;
+        await sleep(Math.max(1_000, every - (Date.now() - started)), signal);
+      }
+    },
+  });
+
   bb.background.service("clock", {
     async start(signal) {
       if (signal.aborted) return;
@@ -3312,37 +3363,9 @@ export default async function plugin(bb: BbPluginApi) {
             lastPrCheck = Date.now();
             const seen: PrResult[] = [];
             const byEnv = new Map<string, PrResult>();
-            const feedback = cfg.prFeedback === true;
-            const deferred: DeferredPrNotice[] = [];
-            const targets = new Map((feedback ? engine.feedbackTargets() : []).map((t) => [prStateKey(t.url), t]));
-            const detailed = new Map<string, Set<FbEvent["kind"]>>();
-            try {
-              await prPass(null, signal, seen, byEnv, feedback ? (notice) => deferred.push(notice) : undefined).catch((e) => bb.log.warn(`pr-watch: ${errText(e)}`));
-              if (!signal.aborted) await linkPass(byEnv, seen, signal).catch((e) => bb.log.warn(`pr-links: ${errText(e)}`));
-              if (!signal.aborted) await waitPass(seen, signal).catch((e) => bb.log.warn(`pr-wait: ${errText(e)}`));
-              if (!signal.aborted && feedback && cfg.prFeedback === true) {
-                for (const target of engine.feedbackTargets()) {
-                  const key = prStateKey(target.url);
-                  if (!targets.has(key)) targets.set(key, target);
-                }
-                const settled = new Set(seen.flatMap((r) => r.outcome === "available" && ["merged", "closed"].includes(r.pullRequest.state) ? [prStateKey(r.pullRequest.url)] : []));
-                const r = await prFeedbackPass(engine, { read: (url) => openPrs.readFeedback(url, signal) }, {
-                  signal,
-                  pause: prFeedbackPause,
-                  attempts: prFeedbackAttempts,
-                  targets: [...targets].filter(([key]) => !settled.has(key)).map(([, target]) => target),
-                  log: (m) => bb.log.info(m),
-                  onNotice: (target, events) => detailed.set(`${target.recipient}|${prStateKey(target.url)}`, new Set(events.map((event) => event.kind))),
-                }).catch((e) => { bb.log.warn(`pr feedback: ${errText(e)}`); });
-                if (r && (r.reported > 0 || r.failed > 0 || r.skipped > 0)) bb.log.info(`pr feedback: ${r.note}`);
-              }
-            } finally {
-              for (const notice of deferred) {
-                const kinds = detailed.get(`${notice.recipient}|${prStateKey(notice.url)}`);
-                if (!kinds || !notice.covers.every((kind) => kinds.has(kind))) notice.send();
-              }
-              if (deferred.length || detailed.size) await flush();
-            }
+            await prPass(null, signal, seen, byEnv).catch((e) => bb.log.warn(`pr-watch: ${errText(e)}`));
+            if (!signal.aborted) await linkPass(byEnv, seen, signal).catch((e) => bb.log.warn(`pr-links: ${errText(e)}`));
+            if (!signal.aborted) await waitPass(seen, signal).catch((e) => bb.log.warn(`pr-wait: ${errText(e)}`));
             mark("pr-watch");
           }
           if (Date.now() - lastXp > 120_000) {

@@ -103,11 +103,11 @@ export const ghArgs = {
     const r = prPathOf(url);
     return ["api", "--method", "GET", "--paginate", "--slurp", `repos/${r.repo}/pulls/${r.number}/comments?per_page=100`];
   },
-  /** The check runs of one commit (the PR's head). */
+  /** The check runs of one commit (the PR's head), every page: a head can legitimately have more than 100. */
   feedbackCheckRuns(repo: string, sha: string): string[] {
     must(REPO_RE.test(repo), "repo", repo);
     must(SHA_RE.test(sha), "commit", sha);
-    return ["api", "--method", "GET", `repos/${repo}/commits/${sha}/check-runs?per_page=100`];
+    return ["api", "--method", "GET", "--paginate", "--slurp", `repos/${repo}/commits/${sha}/check-runs?per_page=100`];
   },
   /** The commit statuses of one commit (the other half of a commit's checks). */
   feedbackStatuses(repo: string, sha: string): string[] {

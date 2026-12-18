@@ -44,7 +44,7 @@ const reading = z.union([
 ]);
 
 // The opt-in PR feedback's facts (core/pr-feedback-read.ts FbRead), as one read answers them. Every field is named: bb
-// parses a host call's answer with this schema, and a field it does not name is dropped (2026-11-19: a run's head).
+// parses a host call's answer with this schema, and a field it does not name is dropped.
 const fbInline = z.object({ path: z.string(), line: z.number().nullable(), body: z.string(), url: z.string().nullable() });
 const fbReview = z.object({
   id: z.string(),
@@ -104,9 +104,10 @@ export const prHostDefs = {
   // one PR wait's PR, read by its URL (a PR no live environment shows)
   "prs.wait": { input: z.object({ url: z.string().regex(PR_URL_RE) }).strict(), output: reading, experimental_retryable: true },
   "prs.pathways": { input: z.object({ url: z.string().regex(PR_URL_RE) }).strict(), output: reading, experimental_retryable: true },
-  // one PR's reviews, inline comments, required checks and review threads, for the opt-in PR feedback (read-only)
+  // one PR's reviews, inline comments, required checks and review threads, for the opt-in PR feedback (read-only).
+  // `pass` names the pass that asks, so the base branch's rules are read once per pass instead of once per PR.
   "prs.feedback": {
-    input: z.object({ url: z.string().regex(PR_URL_RE) }).strict(),
+    input: z.object({ url: z.string().regex(PR_URL_RE), pass: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional() }).strict(),
     output: z.union([z.object({ outcome: z.literal("available"), read: fbRead }), z.object({ outcome: z.literal("unavailable"), message: z.string() })]),
     experimental_retryable: true,
   },

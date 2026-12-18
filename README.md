@@ -265,22 +265,24 @@ when you confirm. Agents can read the queue but can't change it.
 
 ### PR feedback
 
-`prFeedback` is **off by default**. On, each PR check also reads the pull requests the Orchestrator already tracks (an
-open PR wait, or the work board's links) and tells the owning project's lead what GitHub says, once per event: a change
-request from a person or the code-review bot with the whole review text and its inline comments; a person's approval, one
-line per reviewer and commit, with what still blocks; a required check that went red, with the failing check names and
-pages; merge conflicts with the base branch; a pull request left stuck 45 minutes with nothing working on it; and
-readiness at a head, with the evidence it rests on. The first read of each pull request only records what is already
-there, a held project holds the reports instead of losing them, and a rate-limited GitHub pauses the new reads rather
-than retrying blindly. It reads with the machine's own `gh` login and never writes: no comments, labels, review
-requests, fixes or merges.
+`prFeedback` is **off by default**. On, a background service reads the pull requests the Orchestrator already tracks (an
+open PR wait, a work-board link, or a task's PR link) and sends one digest per recipient per pass to the live thread
+that claims the pull request, or to its project's lead when no thread claims it within about an hour. A digest reports a
+standing change request with the whole review text and every inline comment; a required check that went red, with the
+failing check names and pages; merge conflicts with the base branch; and a pull request left stuck with nothing working
+on it (a busy lead does not count as work). The first read reports the blockers already standing rather than hiding
+them, and anything GitHub did not answer is kept as unknown rather than reported as clear. Approvals and readiness stay
+with the existing PR notices. Digests arrive as untrusted external mail, with GitHub's titles, branches, check names and
+review text quoted as data, and long ones are read in parts. Reports are delivered once, survive a restart, and are not
+replayed when the owning thread changes; turning the setting off clears the kept facts. It reads with the machine's own
+`gh` login, in its own service outside the clock, and never writes: no comments, labels, review requests, fixes or
+merges.
 
 ```sh
 bb plugin config orchestrator set prFeedback true
 ```
 
-See [orchestrator/docs/pr-feedback.md](orchestrator/docs/pr-feedback.md) for the rules, the bounds and what it costs,
-and [the baseline](orchestrator/docs/pr-feedback-baseline.md) for the features and rules this port builds on.
+See [orchestrator/docs/pr-feedback.md](orchestrator/docs/pr-feedback.md) for the rules, the bounds and what it costs.
 
 ## Development
 

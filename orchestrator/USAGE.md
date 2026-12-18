@@ -107,20 +107,22 @@ Once the schedule is on, a PR is queued, a run completes, or `reviewQueueDryRun`
 
 ## Turn on PR feedback
 
-PR feedback is off by default. On, the Orchestrator tells a pull request's project lead what GitHub says about it, once
-per event: a change request from a person or the code-review bot (the whole review text and every inline comment), a
-person's approval (one line per reviewer and commit, with what still blocks), a required check that went red (names and
-pages), merge conflicts with the base branch, a pull request left stuck with nothing working on it, and readiness at a
-head. It covers only the pull requests the Orchestrator already tracks — an open PR wait or the work board's links — and
-it reads with the machine's own `gh` login, read-only.
+PR feedback is off by default. On, the Orchestrator tells the thread doing the work on a pull request what GitHub says
+about it, in one digest per recipient per pass: a standing change request from a person or the code-review bot (the
+whole review text and every inline comment), a required check that went red (names and pages), merge conflicts with the
+base branch, and a pull request left stuck with nothing working on it. When no thread has claimed the pull request, the
+digest waits about an hour and then goes to the project's lead. It covers only the pull requests the Orchestrator
+already tracks — an open PR wait, a work-board link or a task's PR link — and it reads with the machine's own `gh` login,
+read-only, in a background service of its own. Approvals and readiness stay with the existing PR notices.
 
 ```sh
 bb plugin config orchestrator set prFeedback true
 ```
 
-Reports arrive as ordinary mail, so a held project holds them and a busy turn queues them; a long one is read in parts
-with `orch_inbox(id, part=N)`. Turning it on does not replay old reviews: the first read of each pull request only
-records what is already there. See [docs/pr-feedback.md](docs/pr-feedback.md) for the rules and the bounds.
+Digests arrive as untrusted external mail, so a held project holds them and a busy turn queues them; a long one is read
+in parts with `orch_inbox(id, part=N)`. Turning it on does not replay old reviews, but it does report the blockers that
+are already standing. Turning it off clears the kept facts. See [docs/pr-feedback.md](docs/pr-feedback.md) for the rules
+and the bounds.
 
 ## Set up Multiplayer
 

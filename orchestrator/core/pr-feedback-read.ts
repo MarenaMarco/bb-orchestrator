@@ -203,12 +203,30 @@ export function requiredContextsOf(rules: unknown): { required: string[]; comple
 }
 
 /**
- * The checks of one head, from `GET .../commits/{sha}/check-runs` and `GET .../commits/{sha}/status`. `sha` is the head
- * the two reads were made for: evidence for any other commit is refused rather than used.
+ * Check runs from `gh api --paginate --slurp`: one page, or the array of pages GitHub answered. A page that is not the
+ * check-runs object invalidates the list (no total can be trusted then).
+ */
+export function mergeCheckRunPages(value: unknown): { total_count: number | null; check_runs: unknown[] } | null {
+  const pages = Array.isArray(value) ? value : [value];
+  if (pages.length === 0) return null;
+  let total: number | null = null;
+  const runs: unknown[] = [];
+  for (const [i, page] of pages.entries()) {
+    if (!isRecord(page) || !Array.isArray(page.check_runs)) return null;
+    if (i === 0) total = num(page.total_count);
+    runs.push(...page.check_runs);
+  }
+  return { total_count: total, check_runs: runs };
+}
+
+/**
+ * The checks of one head, from `GET .../commits/{sha}/check-runs` (every page) and `GET .../commits/{sha}/status`.
+ * `sha` is the head the reads were made for: evidence for any other commit is refused rather than used.
  */
 export function parseFeedbackChecks(sha: string, checkRuns: unknown, statuses: unknown, required: { required: string[]; complete: boolean }): FbChecks {
-  const runs = isRecord(checkRuns) && Array.isArray(checkRuns.check_runs) ? checkRuns.check_runs : null;
-  const total = isRecord(checkRuns) ? num(checkRuns.total_count) : null;
+  const merged = mergeCheckRunPages(checkRuns);
+  const runs = merged?.check_runs ?? null;
+  const total = merged?.total_count ?? null;
   const statusList = isRecord(statuses) && statuses.sha === sha && Array.isArray(statuses.statuses) ? statuses.statuses : null;
   const listWhole = runs !== null && total !== null && runs.length >= total && runs.every((r) => isRecord(r) && r.head_sha === sha && text(r.name) !== null);
   const checks: FbCheck[] = [];
@@ -312,6 +330,14 @@ export function assembleFeedback(o: {
       incomplete,
     },
   };
+}
+
+/**
+ * A pull request that is already closed or merged: its state alone, with no reviews, checks or thread reads behind it.
+ * The pass forgets it; reading its details would spend GitHub calls on something nothing tracks any more.
+ */
+export function closedReading(pr: NonNullable<ReturnType<typeof parseFeedbackPr>>): FbRead {
+  return { ...pr, headCommittedAt: null, requiredApprovals: null, reviewDecision: null, threads: null, reviews: [], checks: null, incomplete: ["closed"] };
 }
 
 /** True when a gh failure says GitHub's limit is reached (primary, secondary or abuse detection). */

@@ -114,6 +114,16 @@ test("feedback sends one fixed query for thread resolution and separate validate
   assert.throws(() => ghArgs.feedbackThreads(`${PR}?name=mutation`), /pull request URL/);
 });
 
+test("feedback reads every check-run page, and validates the commit before it can reach a REST path", () => {
+  const runs = ghArgs.feedbackCheckRuns("acme-co/widgets", "a".repeat(40));
+  assert.deepEqual(runs.slice(0, 4), ["api", "--method", "GET", "--paginate"]);
+  assert.ok(runs.includes("--slurp"), "one JSON array of pages, not one object per page");
+  assert.match(runs.at(-1)!, /^repos\/acme-co\/widgets\/commits\/a{40}\/check-runs\?per_page=100$/);
+  assert.throws(() => ghArgs.feedbackCheckRuns("acme-co/widgets", "main; rm -rf /"), /commit/);
+  assert.throws(() => ghArgs.feedbackCheckRuns("acme-co/widgets extra", "a".repeat(40)), /repo/);
+  assert.throws(() => ghArgs.feedbackCheckRuns("../../x", "a".repeat(40)), /repo/);
+});
+
 test("a value that isn't a login, PR URL, repo or branch never reaches gh: it throws first", () => {
   assert.throws(() => ghArgs.openPrs("--web"), /GitHub login/);
   assert.throws(() => ghArgs.openPrs("dev one"), /GitHub login/);
