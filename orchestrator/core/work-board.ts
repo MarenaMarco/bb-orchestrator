@@ -5,11 +5,19 @@
 import type { BoardAttachments, BoardColumn, BoardTask, WorkBoard } from "../contract.ts";
 import { prWait, reviewOf, threadState } from "./attach-state.ts";
 import type { Db } from "./db.ts";
+import type { Engine } from "./engine.ts";
 import { decodeStatus, type LeadStatus, type StepState } from "./status.ts";
 import { addressTasks, cardTaskBy, prKey, type TaskRow, type Unfiled } from "./tasks.ts";
 
 /** How far back Shipped tasks reach when the caller gives no `since`. */
 export const BOARD_SHIPPED_MS = 7 * 86_400_000;
+
+type TurnReader = Pick<Engine, "scopeAwaitingLead">;
+const boardTurns = new WeakMap<Db, TurnReader>();
+
+export function setBoardTurnReader(db: Db, engine: TurnReader) {
+  boardTurns.set(db, engine);
+}
 
 type Thread = BoardAttachments["threads"][number];
 type Pr = BoardAttachments["prs"][number];
@@ -318,6 +326,8 @@ function gather(db: Db, only: string | null, pick: (t: TaskRow) => boolean): Gat
     if (!filed(j.task ?? null) && r.state !== "review" && r.state !== "changes") continue;
     put(j.task ?? null, r.project, (a) => a.deliverables.push(d));
   }
+  const engine = boardTurns.get(db);
+  const leadTurns = engine?.scopeAwaitingLead(only);
   for (const r of db.prepare(`SELECT id, state, at_level, project, json FROM decisions WHERE state IN ('open', 'asked')`).all() as { id: string; state: string; at_level: string; project: string | null; json: string }[]) {
     const j = JSON.parse(r.json) as { kind?: string; request: { title: string }; ask: { title: string; at: string } | null; deferred: unknown; orchestrator: { asker: string; origin: string; task?: string; held?: unknown; scope?: boolean } };
     const task = cardTaskBy(j.orchestrator, taskOfAddress);
@@ -328,7 +338,7 @@ function gather(db: Db, only: string | null, pick: (t: TaskRow) => boolean): Gat
       level: r.at_level,
       state: r.state,
       askedAt: ms(j.ask?.at),
-      ownerWaits: r.state === "asked" && r.at_level === "person",
+      ownerWaits: r.state === "asked" && r.at_level === "person" && !leadTurns?.has(r.id),
       deferred: !!j.deferred,
       held: !!j.orchestrator.held,
       ...(j.orchestrator.scope ? { scope: true } : {}),

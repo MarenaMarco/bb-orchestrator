@@ -1,0 +1,43 @@
+{
+  "card": {
+    "id": "<card>",
+    "rev": 2,
+    "kind": "question",
+    "project": "report-timing",
+    "asker": "lead:report-timing",
+    "origin": "lead:report-timing",
+    "title": "Timing",
+    "question": "When should the report run?",
+    "context": "",
+    "options": [
+      {
+        "id": "1",
+        "label": "On demand",
+        "detail": "Run when requested.",
+        "recommended": true
+      },
+      {
+        "id": "2",
+        "label": "Daily",
+        "detail": "Run every morning.",
+        "recommended": false
+      }
+    ],
+    "allowText": true,
+    "escalated": false,
+    "merge": false,
+    "deferred": false,
+    "deferredUntil": null,
+    "returnedAt": null,
+    "blocks": [],
+    "queued": 0,
+    "prs": [],
+    "scopingDone": null,
+    "scopeTask": null,
+    "revised": 0,
+    "prSize": null
+  },
+  "badge": 1,
+  "inbox": "You are lead:report-timing.\nProject report-timing: priority normal, SCOPING with the owner: your cards and deliverables go only to the project's card in Projects (no CoS triage, no standing rule); ask the owner there, start no build threads (read-only investigation is fine), and when the goal, constraints and first plan are in PROJECT.md, propose the end with orch_ask(scoping_done={summary, project_md}).\nNo open items.\nYour own decisions (1):\n- <card> \"Timing\": asked",
+  "screen": "- button \"Back\"\n- text: report-timing\n- heading \"Timing\" [level=1]\n- paragraph: now\n- paragraph: When should the report run?\n- group \"Answers\":\n  - button \"On demand Recommended Run when requested.\"\n  - button \"Daily Run every morning.\"\n- textbox \"Your own answer\":\n  - /placeholder: Another answer, or a question…\n- button \"Send\" [disabled]"
+}

@@ -556,3 +556,19 @@ test("a re-route onto a lead already asked keeps one delegation, so that lead's 
   s.e.ack(s.other, toOtter.id, "done", "Thursday");
   assert.equal(s.e.feedThread(request.about!, null).messages[0]?.state, "CoS preparing your update");
 });
+
+test("a lead turn stays on the feed once and leaves the owner filter and counts", () => {
+  const s = setup();
+  s.e.settings = { ...s.e.settings, scopeDiscussion: true };
+  s.e.setMode("kite", "scoping", "cos");
+  const d = s.e.ask(s.lead, { title: "Timing", question: "When?", options: three });
+  const note = s.e.scopeDiscuss({ decisionId: d.id, revision: d.rev, text: "When?", retryKey: "follow-up" });
+  const message = s.e.ownerMessage("kite", "First note", null, [], "decision:" + d.id);
+  s.e.ack(s.lead, message.id, "done", "Checking now.");
+  assert.deepEqual(s.feed().posts.filter(p => p.key === "decision:" + d.id).map(p => p.needsOwner), [false]);
+  assert.equal(s.feed("needs").posts.length, 0);
+  assert.equal(s.feed().counts.needsYou, 0);
+  s.e.scopeRespond(s.lead, { decisionId: d.id, replyTo: note.id, text: "Tomorrow", retryKey: "reply" });
+  assert.equal(s.feed("needs").posts.length, 1);
+  assert.equal(s.feed().counts.needsYou, 1);
+});

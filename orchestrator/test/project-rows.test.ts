@@ -91,7 +91,7 @@ test("desktop and phone cards drop repeated inline row composers in favour of Ta
   assert.match(phoneAsk, /data-talk="garden"/);
 });
 
-test("open scoping tasks render on the project card without an Open Scope button", () => {
+test("a whole-project scope includes task questions and shows the task on expansion", () => {
   const project = {
     slug: "garden",
     mode: "scoping",
@@ -131,8 +131,12 @@ test("open scoping tasks render on the project card without an Open Scope button
   };
   const row = draw({ projects: [project], scope });
   assert.doesNotMatch(row, /Open Scope/);
-  assert.match(row, /data-project-scoping="garden"/);
-  assert.match(row, /Trail map/);
+  assert.match(row, /data-scope-row="garden"/);
+  assert.doesNotMatch(row, /data-scope-row="garden\/trails"/);
+  assert.match(row, /Pick trail route/);
+  const expanded = draw({ projects: [project], scope, expandOnOpen: project.slug });
+  assert.match(expanded, /data-project-scoping="garden"/);
+  assert.match(expanded, /Trail map/);
 });
 
 test("an agent prompt, rule offer and open action are reachable with or without a project on phone", () => {

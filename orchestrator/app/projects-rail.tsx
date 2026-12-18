@@ -14,14 +14,16 @@ import { HairlineLoader, StatusBadge } from "./status-badge.tsx";
 import { useFoldPresence, type DrawerPhase } from "./motion.ts";
 import { buildProjectNameMap, projectDisplayName, useIdentity } from "./identity.ts";
 import { sidebarFace } from "./faces.ts";
+import { scopeKey } from "./kit.ts";
 import type { TargetLike } from "./keys.ts";
 import { CardView, OwnerInteraction, OwnerProof, cardActions, useArming } from "./needs-you.tsx";
 import { PANEL_PATH, openInBb } from "./open-proof.ts";
 import { openOwnerActionTerminal } from "./owner-action-terminal.ts";
 import { OwnerActionRow, SecretsHintScope, openAcceptedOwnerLink } from "./owner-actions.tsx";
-import type { OwnerItem } from "./owner-queue.ts";
+import { needsOwner, type OwnerItem, type ScopeItem } from "./owner-queue.ts";
 import { focusQuietly } from "./panes.tsx";
 import {
+  isLeadLive,
   itemRecommendation,
   projectMotionDot,
   projectStepsFreshness,
@@ -30,6 +32,7 @@ import {
   shouldCloseSheetOnEscape,
   type MotionItem,
   type Project,
+  type ScopingRow,
   type TodayItem,
 } from "./projects-model.ts";
 import {
@@ -164,9 +167,9 @@ export const railCss = `
   min-width: 0;
 }
 [data-desktop-projects] .p-grp-name {
-  font-size: 13px;
-  line-height: 17px;
-  font-weight: 600;
+  font-size: 14px;
+  line-height: 19px;
+  font-weight: 700;
   color: var(--foreground);
   white-space: nowrap;
   overflow: hidden;
@@ -206,8 +209,70 @@ export const railCss = `
   font-variant-numeric: tabular-nums;
 }
 [data-desktop-projects] .p-grp-items {
-  padding: 0 0 6px 14px;
+  padding: 0 0 4px 38px;
   min-width: 0;
+}
+[data-desktop-projects] .p-grp-items .p-rail-ask {
+  padding-block: 5px;
+}
+[data-desktop-projects] .p-grp-items .p-rail-ask-body {
+  gap: 1px;
+}
+[data-desktop-projects] .p-grp-items .p-rail-eyebrow::before,
+[data-desktop-projects] .p-scope-heading::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--sb-needs-you);
+}
+[data-desktop-projects] .p-grp-items [data-rail-kind="review"]::before {
+  background: var(--sb-in-review);
+}
+[data-desktop-projects] .p-scope-heading::before {
+  background: var(--sb-scoping);
+}
+[data-desktop-projects] [data-scope-row] .p-grp-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-desktop-projects] .p-scope-step {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+[data-desktop-projects] .p-scope-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+[data-desktop-projects] .p-scope-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sb-scoping);
+}
+[data-desktop-projects] .p-scope-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 2px 0 10px;
+}
+[data-desktop-projects] .p-scope-cards[data-state="closed"] {
+  display: none;
+}
+[data-desktop-projects] .p-scope-card {
+  min-width: 0;
+}
+[data-desktop-projects] .p-scope-card [data-asker] > footer {
+  display: none;
+}
+[data-desktop-projects] [data-scope-finish] > [data-card] {
+  background: color-mix(in srgb, var(--sb-scoping) 10%, var(--card));
 }
 [data-desktop-projects] .p-grp-items .p-rail-ask:last-of-type {
   border-bottom: 0;
@@ -583,9 +648,9 @@ export function RailAskRow({
   after,
   onInspect,
   showProject = true,
+  groupAge,
   statusBadges = false,
   pulseAmber = false,
-  scopeTaskName = null,
 }: {
   item: OwnerItem;
   arming: Arming;
@@ -594,9 +659,9 @@ export function RailAskRow({
   after: () => void;
   onInspect: (id: string) => void;
   showProject?: boolean;
+  groupAge?: string;
   statusBadges?: boolean;
   pulseAmber?: boolean;
-  scopeTaskName?: string | null;
 }) {
   useGate();
   const { projectNames } = useIdentity();
@@ -606,7 +671,8 @@ export function RailAskRow({
   const act = cardActions(arming, after);
   const policy = railAskPolicy(item);
   const kindLabel = railItemKindLabel(item);
-  const recommendation = itemRecommendation(item, now);
+  const age = ago(item.at, now);
+  const recommendation = needsOwner(item) ? itemRecommendation(item, now) : null;
   const rec = policy.mode === "one-click-answer" && recommendation === `Rec: ${policy.label}` ? null : recommendation;
   const dueAt = itemDueAt(item);
   const due = dueAt !== null ? deadlineLabel(dueAt, now) : null;
@@ -691,7 +757,7 @@ export function RailAskRow({
       data-thread={thread}
     >
       <div className="p-rail-ask-body">
-        <div className="p-rail-eyebrow">
+        <div className="p-rail-eyebrow" data-rail-kind={item.kind}>
           {showProject ? (
             <span className="p-eyebrow-proj" title={projLabel}>
               {projLabel}
@@ -705,20 +771,19 @@ export function RailAskRow({
           {statusBadges ? (
             <>
               {(() => {
-                const badgeStatus = item.kind === "review" ? "in review" : item.kind === "card" && item.card.scopingDone ? "scoping" : "needs you";
+                const badgeStatus = !needsOwner(item) ? "scoping" : item.kind === "review" ? "in review" : item.kind === "card" && item.card.scopingDone ? "scoping" : "needs you";
                 return (
                   <StatusBadge status={badgeStatus} data-pulse={pulseAmber && badgeStatus === "needs you" ? "amber" : undefined}>
                     {kindLabel}
                   </StatusBadge>
                 );
               })()}
-              {scopeTaskName ? <StatusBadge status="scoping">{scopeTaskName}</StatusBadge> : null}
-              <span className="k">{ago(item.at, now)}</span>
+              <span className="k">{age}</span>
             </>
           ) : (
             <span className="k">
               {showProject || due ? "· " : ""}
-              {kindLabel} · {ago(item.at, now)}
+              {kindLabel}{age !== groupAge ? ` · ${age}` : null}
             </span>
           )}
         </div>
@@ -773,6 +838,33 @@ export function RailAskRow({
   );
 }
 
+function GroupHeader({ label, count, meta, step, urgency, open, needsKey }: {
+  label: string;
+  count: number;
+  meta: ReactNode;
+  step?: string | null;
+  urgency?: ReactNode;
+  open: boolean;
+  needsKey?: string;
+}) {
+  return (
+    <CollapsibleTrigger asChild>
+      <Button type="button" variant="ghost" className="p-grp-head" data-needs-group-trigger={needsKey}>
+        <ChevronRight className="p-grp-chev size-3.5 shrink-0" data-fold-chevron="" data-open={open ? "true" : "false"} aria-hidden />
+        <span className="p-grp-body">
+          <span className="p-grp-top">
+            <span className="p-grp-name" title={label}>{label}</span>
+            {urgency}
+            <span className="p-grp-cnt">{count}</span>
+          </span>
+          {step ? <span className="p-scope-step">{step}</span> : null}
+          <span className="p-grp-meta">{meta}</span>
+        </span>
+      </Button>
+    </CollapsibleTrigger>
+  );
+}
+
 function NeedsGroupFold({ open, children }: { open: boolean; children: () => ReactNode }) {
   const foldRef = useRef<HTMLDivElement>(null);
   const fold = useFoldPresence(open, foldRef);
@@ -789,6 +881,7 @@ function NeedsGroupFold({ open, children }: { open: boolean; children: () => Rea
 
 export function NeedsWordSection({
   items,
+  hasScopeRequests,
   needs,
   loading = false,
   leadByProject,
@@ -807,6 +900,7 @@ export function NeedsWordSection({
   onOpenExtra,
 }: {
   items: OwnerItem[];
+  hasScopeRequests?: boolean;
   needs?: NeedsYou;
   loading?: boolean;
   leadByProject?: ReadonlyMap<string, string>;
@@ -989,7 +1083,7 @@ export function NeedsWordSection({
 
       {items.length === 0 && !effectiveProject ? (
         <div className="p-rail-list">
-          <div className="py-2 text-xs text-muted-foreground">Nothing needs you</div>
+          <div className="py-2 text-xs text-muted-foreground">{hasScopeRequests ? "No other requests" : "Nothing needs you"}</div>
         </div>
       ) : grouped.groups.length === 0 ? (
         <div className="p-rail-list">
@@ -1002,6 +1096,7 @@ export function NeedsWordSection({
       ) : (
         <div className="p-grp-list" data-needs-groups="">
           {grouped.groups.map((g) => {
+            const age = ago(g.oldestAt, now);
             const isOpen = effectiveOpenGroups.has(g.key);
             const showAll = expandedGroupLists.has(g.key) || g.items.length <= GROUP_INITIAL;
             const shown = showAll ? g.items : g.items.slice(0, GROUP_INITIAL);
@@ -1023,42 +1118,21 @@ export function NeedsWordSection({
                   }
                 }}
               >
-                <CollapsibleTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="p-grp-head"
-                    data-needs-group-trigger={g.key}
-                  >
-                    <ChevronRight className="p-grp-chev size-3.5 shrink-0" data-fold-chevron="" data-open={isOpen ? "true" : "false"} aria-hidden />
-                    <span className="p-grp-body">
-                      <span className="p-grp-top">
-                        <span className="p-grp-name" title={g.label}>
-                          {g.label}
-                        </span>
-                        {g.urgency ? (
-                          <span className="p-grp-urg" data-needs-urgency={g.urgency.kind} data-tone={g.urgency.tone}>
-                            {g.urgency.label}
-                          </span>
-                        ) : null}
-                        <span className="p-grp-cnt">
-                          {g.items.length}
-                        </span>
-                      </span>
-                      <span className="p-grp-meta">
-                        {g.leadLabel ? (
-                          <span className="p-grp-lead" title={g.leadLabel}>
-                            {g.leadLabel}
-                          </span>
-                        ) : null}
-                        <span className="p-grp-age">
-                          {g.leadLabel ? "· " : ""}
-                          {ago(g.oldestAt, now)}
-                        </span>
-                      </span>
+                <GroupHeader
+                  needsKey={g.key}
+                  label={g.label}
+                  count={g.items.length}
+                  open={isOpen}
+                  urgency={g.urgency ? (
+                    <span className="p-grp-urg" data-needs-urgency={g.urgency.kind} data-tone={g.urgency.tone}>
+                      {g.urgency.label}
                     </span>
-                  </Button>
-                </CollapsibleTrigger>
+                  ) : null}
+                  meta={<>
+                    {g.leadLabel ? <span className="p-grp-lead" title={g.leadLabel}>{g.leadLabel}</span> : null}
+                    <span className="p-grp-age">{g.leadLabel ? "· " : ""}{age}</span>
+                  </>}
+                />
                 <NeedsGroupFold open={isOpen}>
                   {() => (
                     <>
@@ -1072,6 +1146,7 @@ export function NeedsWordSection({
                           after={after}
                           onInspect={onInspect}
                           showProject={false}
+                          groupAge={age}
                         />
                       ))}
                       {moreCount > 0 ? (
@@ -1190,6 +1265,107 @@ export function NeedsWordSection({
       ) : open ? (
         <div className="p-rail-sec-body" data-skeleton-reveal={needsReveal ? "" : undefined}>{body}</div>
       ) : null}
+    </section>
+  );
+}
+
+export function ScopeCard({ item, arming, leadLive, after }: {
+  item: ScopeItem;
+  arming: Arming;
+  leadLive: boolean;
+  after: () => void;
+}) {
+  useGate();
+  const finish = item.kind === "card" && !!item.card.scopingDone;
+  return (
+    <div className="p-scope-card" data-scope-finish={finish ? "" : undefined}>
+      {item.kind === "review" ? (
+        <OwnerProof proof={item.proof} arming={arming} refetchAll={after} />
+      ) : (
+        <CardView
+          card={item.card}
+          grouped
+          leadLive={leadLive}
+          after={after}
+          list="cards"
+          presets={[]}
+          isArmed={arming.isArmed(item.id, item.card.rev)}
+          act={cardActions(arming, after)}
+          mon={null}
+        />
+      )}
+    </div>
+  );
+}
+
+export function ScopingSection({ rows, now, busy, after, onAction }: {
+  rows: readonly ScopingRow[];
+  now: number;
+  busy: boolean;
+  after: () => void;
+  onAction: (action: { kind: "open" | "startLead"; slug: string }) => void;
+}) {
+  const { projectNames } = useIdentity();
+  const root = useRef<HTMLElement>(null);
+  const arming = useArming(root);
+  const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
+  const first = rows.find((row) => row.items.length);
+  return (
+    <section ref={root} className="p-rail-sec" data-arm-root="" data-scoping-section="" aria-label="Scoping">
+      <h2 className="p-rail-head">
+        <span className="p-rail-head-warn p-scope-heading">Scoping</span>
+        <span className="p-rail-cnt">{rows.length}</span>
+      </h2>
+      <div className="p-grp-list">
+        {rows.map((row) => {
+          const { project, task, items, state, step, since } = row;
+          const key = scopeKey(project.slug, task?.id ?? null);
+          const name = projectDisplayName(project, projectNames);
+          const title = task ? `${name} · ${task.name}` : name;
+          const live = isLeadLive(project.lead);
+          const meta = <>
+            <span className="p-scope-state">{state}</span>
+            {since != null ? <span className="p-grp-age" title={new Date(since).toLocaleString()}>· {ago(since, now)}</span> : null}
+          </>;
+          const start = !live && project.heldAt == null ? (
+            <Button type="button" size="sm" variant="outline" disabled={busy} className="[@media(pointer:coarse)]:min-h-11"
+              aria-label={`Start lead · ${title}`} onClick={() => onAction({ kind: "startLead", slug: project.slug })}>
+              Start lead
+            </Button>
+          ) : null;
+          if (!items.length) {
+            const update = project.status?.update;
+            const eta = [update?.at, ...(update?.workingOn ?? [])].join("\n").match(/\bETA\b.*/i)?.[0];
+            return (
+              <div key={key} data-scope-row={key} className="p-grp flex items-center gap-2">
+                <Button type="button" variant="ghost" className="p-grp-head min-w-0 flex-1"
+                  onClick={() => onAction({ kind: "open", slug: project.slug })}>
+                  <span className="p-grp-body">
+                    <span className="p-grp-name"><span>{title}</span></span>
+                    <span className="p-grp-meta">{meta}</span>
+                    {step ? <span className="p-scope-step">{step}</span> : null}
+                    {live && eta ? <span className="p-scope-step">{eta}</span> : null}
+                  </span>
+                </Button>
+                {start}
+              </div>
+            );
+          }
+          const open = expanded.get(key) ?? row === first;
+          return (
+            <Collapsible key={key} className="p-grp" data-scope-row={key} data-open={open || undefined} open={open}
+              onOpenChange={(next) => setExpanded(prev => new Map(prev).set(key, next))}>
+              <GroupHeader label={title} count={items.length} step={step} meta={meta} open={open} />
+              <CollapsibleContent forceMount className="p-scope-cards" data-keys-off={!open || undefined}>
+                {start}
+                {items.map(item => (
+                  <ScopeCard key={item.id} item={item} arming={arming} leadLive={live} after={after} />
+                ))}
+              </CollapsibleContent>
+            </Collapsible>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -1347,8 +1523,6 @@ export function DockedSheet({
   // An arm root must be an ancestor of its cards, never a portal: its pass measures only the cards under it.
   const arming = useArming(sheetRef);
   const sheetKey = sheet.kind === "talk" ? `talk:${sheet.slug}` : sheet.kind === "item" ? `item:${sheet.id}` : `extra:${sheet.tab}`;
-  // focus forces a restyle of bb's whole page: at the next frame it comes with the one the frame does anyway, not as
-  // another inside the click or key that opened the sheet
   useEffect(() => {
     if (closing) return;
     const raf = requestAnimationFrame(() => {
@@ -1476,6 +1650,7 @@ export function DockedSheet({
     if (liveItem) lastItemRef.current = liveItem;
     const item = liveItem ?? (closing && lastItemRef.current?.id === sheet.id ? lastItemRef.current : undefined);
     if (!item) return null;
+    const leadLive = isLeadLive(projects.find(p => p.slug === item.project)?.lead ?? null);
     const isScopeCard = item.kind === "card" && (scopeCardIds?.has(item.id) ?? false);
     const scopeTaskLabel = item.kind === "card" && item.card.scopeTask ? (scopeTaskNames?.get(item.card.scopeTask) ?? item.card.scopeTask) : null;
     const cardPresets = isScopeCard ? [] : (needs?.presets ?? []);
@@ -1484,7 +1659,7 @@ export function DockedSheet({
     const subParts = [
       isScopeCard ? "Scoping" : null,
       scopeTaskLabel,
-      railItemKindLabel(item),
+      item.kind === "card" && item.card.discussion ? null : railItemKindLabel(item),
       ago(item.at, now),
     ].filter(Boolean);
     return (
@@ -1551,7 +1726,7 @@ export function DockedSheet({
             <div className="flex min-h-0 flex-1 flex-col" data-card={item.kind === "card" ? item.card.id : item.action.id} data-rev={item.kind === "card" ? item.card.rev : item.action.rev}>
               <FlatBlocks.Provider value={true}>
                 {item.kind === "card" ? (
-                  <AskStep key={item.card.id} header={false} card={item.card} presets={cardPresets} arming={arming} refetchAll={after} done={onClose} onBack={onClose} />
+                  <AskStep leadLive={leadLive} key={item.card.id} header={false} card={item.card} presets={cardPresets} arming={arming} refetchAll={after} done={onClose} onBack={onClose} />
                 ) : (
                   <OwnerActionRow key={`${item.action.id}@${item.action.rev}`} step row={item.action} now={now} check={arming.check} isArmed={arming.isArmed} refetch={after} moved={onClose} />
                 )}
@@ -1563,6 +1738,8 @@ export function DockedSheet({
             <div className="p-sheet-inspect">
               {item.kind === "card" ? (
                 <CardView
+                  leadLive={leadLive}
+                  after={after}
                   key={item.card.id}
                   card={item.card}
                   list="cards"

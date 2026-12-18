@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { Engine, SCOPING_DONE_OPTIONS, type AskInput, type DeliverResult } from "../core/engine.ts";
+import { gatherForTick } from "../core/work-board.ts";
 import { MIGRATIONS, migrate } from "../core/db.ts";
 import type { Decision, Deliverable, Item } from "../core/model.ts";
 
@@ -211,4 +212,30 @@ test("the project mode is appended after 1.10.0's table: an older database's pro
   migrate(db);
   const e = new Engine(db as never, { now: () => 1, deliver: async () => ({ delivery: "sent" as const }), mirror: () => {}, changed: () => {}, log: () => {} });
   assert.equal(e.project("kept")!.mode, "active");
+});
+
+test("project summary and work board keep the question but stop waiting on the owner during discussion", () => {
+  const { e, db, lead } = setup();
+  e.settings = { ...e.settings, scopeDiscussion: true };
+  const task = e.openTask(lead, "Schedule");
+  const d = e.ask(lead, { ...q, scopeTask: task.id });
+  const note = e.scopeDiscuss({ decisionId: d.id, revision: d.rev, text: "When?", retryKey: "follow-up" });
+  const counts = () => {
+    const p = e.workBoard({ project: "kite" }).projects[0]!;
+    const tick = gatherForTick(db).unfiled.get("kite")!;
+    return [e.projectSummaries().get("kite")!.needsYou.count, p.unfiled.cards.find(c => c.id === d.id)?.ownerWaits, tick.cards.find(c => c.id === d.id)?.ownerWaits];
+  };
+  assert.deepEqual(counts(), [0, false, false]);
+  e.settings = { ...e.settings, scopeDiscussion: false };
+  assert.deepEqual(counts(), [1, true, true]);
+  e.settings = { ...e.settings, scopeDiscussion: true };
+  e.scopeRespond(lead, { decisionId: d.id, replyTo: note.id, text: "Tomorrow", retryKey: "reply" });
+  assert.deepEqual(counts(), [1, true, true]);
+});
+
+test("discussion changes invalidate the Projects and work board counts", async () => {
+  const { READS } = await import("../change-notice.ts");
+  for (const read of [READS.projects, READS.workBoard, READS.boardSince]) {
+    for (const table of ["scope_cycles", "scope_cards", "scope_messages"]) assert.ok((read as readonly string[]).includes(table), table);
+  }
 });

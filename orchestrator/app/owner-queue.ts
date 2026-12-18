@@ -1,10 +1,11 @@
+import { needsOwnerTurn } from "../core/owner-turn.ts";
 import type { Card, Deliverables, NeedsYou, OwnerAction, Scope } from "../contract.ts";
 
 /** An interaction's id on the rail and in its sheet. */
 export const interactionItemId = (prompt: { threadId: string; id: string }) => `${prompt.threadId}/${prompt.id}`;
 
 type Item =
-  | { kind: "card"; card: Card }
+  | { kind: "card"; card: Card; scope?: true }
   | { kind: "review"; proof: Deliverables[number] }
   | { kind: "action"; action: OwnerAction }
   | { kind: "interaction"; prompt: NeedsYou["interactions"][number] };
@@ -15,10 +16,27 @@ export const ITEM_WORD: Record<OwnerItem["kind"], string> = { card: "Ask", revie
 export type ProjectReview = Extract<OwnerItem, { kind: "review" }>;
 export type OwnerAsk = Exclude<OwnerItem, { kind: "review" }>;
 
+export type ScopeItem =
+  | (Extract<OwnerItem, { kind: "card" }> & { scope: true })
+  | (ProjectReview & { proof: { scope: true } });
+
+export function isScopeItem(item: OwnerItem): item is ScopeItem {
+  return item.kind === "card" ? !!item.scope : item.kind === "review" && !!item.proof.scope;
+}
+
+export function scopingDoneFirst(a: OwnerItem, b: OwnerItem) {
+  return Number(b.kind === "card" && !!b.card.scopingDone) - Number(a.kind === "card" && !!a.card.scopingDone);
+}
+
+export function needsOwner(item: OwnerItem) {
+  return item.kind !== "card" || needsOwnerTurn(item.card.discussion);
+}
+
 export function ownerQueue(needs: NeedsYou | undefined): OwnerAsk[] {
   const items: OwnerAsk[] = [];
   for (const card of needs?.cards ?? [])
-    items.push({ kind: "card", card, project: card.project, at: Date.parse(card.askedAt), title: card.question || card.title, id: card.id });
+    if (needsOwnerTurn(card.discussion))
+      items.push({ kind: "card", card, project: card.project, at: Date.parse(card.askedAt), title: card.question || card.title, id: card.id });
   for (const action of needs?.actions ?? [])
     if (action.state === "requested" || action.state === "accepted")
       items.push({
@@ -65,14 +83,14 @@ export function scopeCardItems(scope: Scope | undefined): {
   const taskNames = new Map<string, string>();
   for (const sp of scope?.projects ?? []) {
     for (const t of sp.tasks ?? []) taskNames.set(t.id, t.name);
-    const ordered = [...sp.cards].sort((a, b) => Number(!!b.scopingDone) - Number(!!a.scopingDone) || (a.askedAt < b.askedAt ? -1 : 1));
     const list: OwnerItem[] = [];
-    for (const card of ordered) {
-      const item: OwnerItem = { kind: "card", card, project: card.project ?? sp.slug, at: Date.parse(card.askedAt), title: card.question || card.title, id: card.id };
+    for (const card of sp.cards) {
+      const item: OwnerItem = { kind: "card", scope: true, card, project: card.project ?? sp.slug, at: Date.parse(card.askedAt), title: card.question || card.title, id: card.id };
       list.push(item);
-      all.push(item);
       cardIds.add(card.id);
     }
+    list.sort((a, b) => scopingDoneFirst(a, b) || a.at - b.at);
+    all.push(...list);
     if (list.length > 0) byProject.set(sp.slug, list);
   }
   return { byProject, all, cardIds, taskNames };

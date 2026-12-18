@@ -26,7 +26,19 @@ const supersedes = z.array(z.string()).optional();
 
 const prSchema = z.object({ url: z.string().nullable(), number: z.number().nullable(), state: z.string().nullable(), attention: z.string().nullable(), checks: z.string().nullable() });
 
+const scopeNoteSchema = z.object({ id: z.string(), text: z.string(), at: z.number() });
+export const scopeDiscussionSchema = z.object({
+  nextActor: z.enum(["lead", "owner"]).nullable(),
+  turn: z.number().int(),
+  pendingNotes: z.array(scopeNoteSchema),
+  replies: z.array(scopeNoteSchema.extend({ replyTo: z.string(), replyToText: z.string() })),
+  latestRevisionReason: z.string().nullable(),
+});
+export type ScopeDiscussion = z.infer<typeof scopeDiscussionSchema>;
+export type ScopeDelta = { id: string; revision: number; discussion: ScopeDiscussion };
+
 export const cardSchema = z.object({
+  discussion: scopeDiscussionSchema.optional(),
   id: z.string(),
   rev: z.number(),
   kind: z.enum(["question", "plan"]).optional(),
@@ -542,7 +554,7 @@ export const feedPostSchema = z.object({
   needsOwner: z.boolean(),
   isNew: z.boolean(),
   outcome: z.string().nullable(),
-  card: z.object({ id: z.string(), rev: z.number(), options: z.array(opt), allowText: z.boolean(), merge: z.boolean(), replacement: z.string().optional(), supersedes }).nullable(),
+  card: z.object({ discussion: scopeDiscussionSchema.optional(), id: z.string(), rev: z.number(), options: z.array(opt), allowText: z.boolean(), merge: z.boolean(), replacement: z.string().optional(), supersedes }).nullable(),
   deliverable: z.object({ id: z.string(), rev: z.number(), state: z.string(), shots: z.number(), thumb: z.string().nullable(), thumbFile: z.object({ hostId: z.string().nullable(), path: z.string().nullable() }).nullable().optional() }).nullable(),
   status: z.object({ steps: z.array(z.object({ title: z.string(), state: z.string() })), needs: z.string().nullable() }).nullable(),
   url: z.string().nullable(),
@@ -845,10 +857,21 @@ export const ruleRevokeBody = z.object({ id: z.string() }).strict();
 export const resendBody = z.object({ id: z.string() }).strict();
 export const priorityBody = z.object({ slug: z.string(), priority: z.enum(["urgent", "high", "normal", "low"]) }).strict();
 export const holdBody = z.object({ slug: z.string(), held: z.boolean() }).strict();
-export const directMessageBody = z
+const directMessageFields = z
   .object({ slug: z.string(), text: z.string().max(4000), followUp: z.string().nullable().optional(), images: z.array(z.string().min(1).max(40)).max(MAX_IMAGES).optional(), about: z.string().min(1).max(400).nullable().optional(), task: z.string().min(1).max(40).optional() })
-  .strict()
-  .refine((b) => b.text.trim().length > 0 || (b.images?.length ?? 0) > 0, { message: "a message needs words or an image" });
+  .strict();
+const hasMessage = (b: { text: string; images?: string[] }) => !!b.text.trim() || !!b.images?.length;
+export const directMessageBody = directMessageFields.refine(hasMessage, "a message needs words or an image");
+const decisionId = z.string().min(1);
+const revision = z.number().int().nonnegative();
+const retryKey = z.string().trim().min(1).max(200);
+export const scopeDiscussBody = directMessageFields.pick({ text: true, images: true }).extend({ decisionId, revision, retryKey }).strict()
+  .refine(hasMessage, "a message needs words or an image");
+export const scopeRespondBody = z.object({ decisionId, replyTo: z.string().min(1), text: z.string().trim().min(1).max(4000), retryKey }).strict();
+export const withdrawAndChooseBody = z.object({ decisionId, revision, turn: z.number().int().nonnegative(), pendingNoteIds: z.array(z.string().min(1)).min(1), option: z.string().min(1) }).strict();
+export type ScopeDiscuss = z.infer<typeof scopeDiscussBody>;
+export type ScopeRespond = z.infer<typeof scopeRespondBody>;
+export type WithdrawAndChoose = z.infer<typeof withdrawAndChooseBody>;
 export const boardMoveBody = z.object({ task: z.string().min(1).max(40), to: z.enum(BOARD_COLUMNS) }).strict();
 export const directImageBody = z
   .object({ slug: z.string().min(1).max(40), name: z.string().min(1).max(200), mime: z.enum(IMAGE_TYPES), data: z.string().min(1).max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4) })
@@ -893,6 +916,8 @@ export const pathwaysDecisionSubmitBody = z.object({ slug: z.string().min(1).max
 export const WRITES = {
   ownerAction: "/owner-action",
   answer: "/answer",
+  scopeDiscuss: "/scope/discuss",
+  withdrawAndChoose: "/scope/withdraw-and-choose",
   pathwaysDecision: "/pathways/decision",
   secret: "/secret",
   defer: "/defer",

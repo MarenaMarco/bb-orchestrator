@@ -43,9 +43,8 @@ test("Alerts on a phone: an alert's face is on the gutter, and Open never takes 
   assert.match(alerts, /<span className="shrink-0 [^"]*whitespace-nowrap[^"]*" data-item-chip="">\{CHIP\[p\.kind\]\}<\/span>/);
 });
 
-test("a card on a phone shows its age (1h), not the full date, so its title keeps the row's width", () => {
-  // the full "Nov 20, 06:51 AM" took a third of a 390 card and broke titles mid-word
-  assert.match(src("app/needs-you.tsx"), /\{mark \?\? \(phone \? ago\(Date\.parse\(card\.askedAt\), Date\.now\(\)\) : when\(card\.askedAt\)\)\}/);
+test("phone and grouped cards show relative ages to leave room for titles", () => {
+  assert.match(src("app/needs-you.tsx"), /\{mark \?\? \(phone \|\| grouped \? ago\(Date\.parse\(card\.askedAt\), Date\.now\(\)\) : when\(card\.askedAt\)\)\}/);
 });
 
 test("Multiplayer on a phone sits on the pane's one gutter, not its own second one inside it", () => {

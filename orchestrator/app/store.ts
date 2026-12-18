@@ -123,6 +123,7 @@ export function keepPref(path: string, body: unknown): Promise<Outcome> {
 }
 
 export type WriteOptions = {
+  keepVisible?: boolean;
   card?: { id: string; rev: number; hide: Hide };
   kind: WriteKind;
   where?: string;
@@ -142,7 +143,7 @@ export async function write(path: string, body: unknown, opts: WriteOptions): Pr
   if (gate.lock) return null;
   const lock: Lock = { cardId: opts.card?.id ?? null, kind: opts.kind, done: false, doneAt: 0, ok: null };
   for (const id of [opts.card?.id, opts.where]) if (id) handled.add(id);
-  const action = beginAction(path, body, opts.project, opts.where);
+  const action = opts.keepVisible ? undefined : beginAction(path, body, opts.project, opts.where);
   if (action) {
     lock.action = action;
     if (!opts.requestKey) lock.timing = timeAction(action.kind);

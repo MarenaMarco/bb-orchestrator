@@ -16,7 +16,7 @@ after(() => {
 });
 
 const KV_KEY = "roleTools";
-type Configure = (context: unknown) => { tools: (string | { name: string })[] };
+type Configure = (context: unknown) => { instructions?: string; tools: (string | { name: string })[] };
 type Service = { start(signal: AbortSignal): Promise<void> };
 type World = ReturnType<typeof world>;
 
@@ -38,8 +38,9 @@ function world(batchInbox = true) {
   return { root, db, e, sent, batchInbox, kv: new Map<string, unknown>(), address };
 }
 
-async function load(w: World) {
+async function load(w: World, scopeDiscussion = false) {
   const services = new Map<string, Service>();
+  let changeScope: (enabled: boolean) => void;
   let configure: Configure | null = null;
   const noop: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? undefined : noop), apply: () => noop });
   const sdk = {
@@ -64,8 +65,10 @@ async function load(w: World) {
           return {
             define: (schema: Record<string, { default: unknown }>) => {
               const v: Record<string, unknown> = Object.fromEntries(Object.entries(schema).map(([key, d]) => [key, d.default]));
-              Object.assign(v, { batchInbox: w.batchInbox, stateDir: join(w.root, "state"), projectsDir: join(w.root, "projects"), memoryConfig: "", diskPath: w.root, ownerName: "" });
-              return { get: async () => v, onChange: () => {} };
+              Object.assign(v, { scopeDiscussion, batchInbox: w.batchInbox, stateDir: join(w.root, "state"), projectsDir: join(w.root, "projects"), memoryConfig: "", diskPath: w.root, ownerName: "" });
+              return { get: async () => v, onChange: (cb: (settings: unknown) => void) => {
+                if ("ownerName" in schema) changeScope = enabled => cb({ ...v, scopeDiscussion: enabled });
+              } };
             },
           };
         if (k === "storage") return { database: () => w.db, kv };
@@ -78,7 +81,7 @@ async function load(w: World) {
     },
   );
   await plugin(bb);
-  const toolsOf = (threadId: string) =>
+  const configOf = (threadId: string) =>
     configure!({
       thread: { id: threadId, title: null, parentThreadId: null, sourceThreadId: null },
       pluginMetadata: {},
@@ -87,8 +90,9 @@ async function load(w: World) {
       environment: { id: "env", name: null, path: null, branchName: null, workspaceProvisionType: null },
       host: { id: "h", name: "h" },
       provider: { id: "claude-code", model: "m", capabilities: { supportsNativeUserQuestion: false } },
-    }).tools.map((t) => (typeof t === "string" ? t : t.name));
-  return { services, toolsOf };
+    });
+  const toolsOf = (threadId: string) => configOf(threadId).tools.map(t => typeof t === "string" ? t : t.name);
+  return { services, toolsOf, configOf, changeScope: changeScope! };
 }
 
 async function activate(w: World) {
@@ -247,4 +251,51 @@ test("an install that leaves every role's tools as they were tells nobody", asyn
   await activate(w);
   await activate(w);
   assert.deepEqual(notices(w), []);
+});
+
+test("scope discussion tools and instructions reach only enabled leads and rollback sends no notices", async () => {
+  const w = world();
+  const enabled = await load(w, true);
+  await enabled.services.get("role-tools")!.start(new AbortController().signal);
+  const off = await activate(w);
+  for (const id of ["T-cos", "T-st", "T-la", "T-w1"]) {
+    assert.equal(enabled.toolsOf(id).includes("orch_scope_respond"), id === "T-la");
+    assert.equal(enabled.configOf(id).instructions?.includes("orch_scope_respond"), id === "T-la");
+    assert.ok(!off.toolsOf(id).includes("orch_scope_respond"));
+    assert.ok(!off.configOf(id).instructions?.includes("orch_scope_respond"));
+  }
+  assert.deepEqual(notices(w), []);
+});
+
+test("enabling discussion live tells only running leads once per enable, and a rollback stays quiet", async () => {
+  const w = world();
+  const h = await activate(w);
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  h.changeScope(true);
+  await settle();
+  assert.deepEqual(notices(w).map(n => n.recipient), ["lead:alpha"]);
+  assert.match(notices(w)[0]!.body, /added orch_scope_respond/);
+  assert.ok(unreadNotice(w, "T-la"));
+  assert.ok(h.toolsOf("T-la").includes("orch_scope_respond"));
+  h.changeScope(true);
+  h.changeScope(false);
+  await settle();
+  assert.equal(notices(w).length, 1);
+  assert.ok(!h.toolsOf("T-la").includes("orch_scope_respond"));
+  h.changeScope(true);
+  await settle();
+  assert.equal(notices(w).length, 2);
+  const restart = await load(w, true);
+  await restart.services.get("role-tools")!.start(new AbortController().signal);
+  assert.equal(notices(w).length, 2);
+});
+
+test("activation checks the effective tools after discussion was enabled offline", async () => {
+  const w = world();
+  await activate(w);
+  const h = await load(w, true);
+  await h.services.get("role-tools")!.start(new AbortController().signal);
+  assert.deepEqual(notices(w).map(n => n.recipient), ["lead:alpha"]);
+  await activate(w);
+  assert.equal(notices(w).length, 1);
 });

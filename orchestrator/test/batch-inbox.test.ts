@@ -41,6 +41,58 @@ function setup(db = new DatabaseSync(":memory:")) {
   };
 }
 
+test("one send key delivers to three recipients with one inbox entry each", () => {
+  const { e, cos, lead } = setup();
+  const recipients = [lead, e.register("T-two", "lead", "two"), e.register("T-three", "lead", "three")];
+  const items = recipients.map((to) => e.send(cos, to.address, "Start", "launch"));
+  assert.deepEqual(e.items().map((it) => it.recipient).sort(), recipients.map((a) => a.address).sort());
+  for (const [i, to] of recipients.entries()) {
+    const inbox = e.batch.read(to);
+    assert.equal(inbox.count, 1);
+    assert.ok(inbox.text.includes(items[i]!.id));
+    assert.match(inbox.text, /Start/);
+  }
+});
+
+test("a keyed send retries once per recipient including each read-only copy", () => {
+  const { e, lead } = setup();
+  for (const project of ["two", "three"]) {
+    const to = e.register(`T-${project}`, "lead", project);
+    const send = () => e.send(lead, to.address, "Ready", "status", "ref", { severity: "ACTION" });
+    const first = send();
+    assert.equal(send().id, first.id);
+    assert.equal(e.batch.read(to).count, 1);
+    assert.equal(e.items().filter((it) => it.kind === "copy" && it.ref === first.id).length, 1);
+  }
+  assert.equal(e.items().length, 4);
+});
+
+test("reusing a send key with different text or ref fails without changing mail", () => {
+  const { e, cos, lead } = setup();
+  e.send(cos, lead.address, "Start", "launch", "ref");
+  const before = e.items();
+  const conflict = { kind: "bad_state", message: "key already used for a different message to lead:demo" };
+  assert.throws(() => e.send(cos, lead.address, "Start again", "launch", "ref"), conflict);
+  assert.throws(() => e.send(cos, lead.address, "Start", "launch"), conflict);
+  assert.deepEqual(e.items(), before);
+  assert.equal(e.batch.read(lead).count, 1);
+});
+
+test("keyed retries compare the original delegation and result without added instructions", () => {
+  const { e, cos, lead } = setup();
+  const owner = e.ownerCosMessage("Check progress");
+  const delegate = () => e.send(cos, lead.address, "Check", "check", owner.id);
+  const task = delegate();
+  assert.equal(delegate().id, task.id);
+  const reply = () => e.send(lead, cos.address, "Done", "result", task.id);
+  const result = reply();
+  assert.equal(reply().id, result.id);
+  assert.throws(() => e.send(lead, cos.address, "Done again", "result", task.id), { kind: "bad_state" });
+  const quote = () => e.send(lead, cos.address, result.body, "quote");
+  assert.equal(quote().id, quote().id);
+  assert.throws(() => e.send(lead, cos.address, "Done", "quote"), { kind: "bad_state" });
+});
+
 test("burst accumulates without delivery, then one debounced wake; full ordered digest", async () => {
   const s = setup();
   const first = s.e.send(s.cos, s.lead.address, "first " + "x".repeat(1000), null, "ref-one", { severity: "ACTION" });
@@ -242,6 +294,33 @@ test("handoff gives successor unread mail but refuses predecessor read cursors",
   assert.equal(s.e.batch.wakes().length, 0);
   assert.equal(s.e.batch.read(successor).count, 1);
   assert.throws(() => s.e.batch.ack(successor, cursor));
+});
+
+test("rerouting a dead keyed message preserves the destination's existing retry", () => {
+  const { e, db, cos, lead } = setup();
+  const other = e.register("T-other", "lead", "other");
+  const dead = e.send(cos, lead.address, "Start", "launch");
+  const existing = e.send(cos, other.address, "Start", "launch");
+  db.prepare("UPDATE items SET state='dead' WHERE id=?").run(dead.id);
+  const moved = e.reroute(cos, dead.id, other.address, null);
+  assert.equal(moved.sendKey, null);
+  assert.equal(e.send(cos, other.address, "Start", "launch").id, existing.id);
+  assert.equal(e.batch.read(other).count, 2);
+});
+
+test("rerouting a dead delegation leaves the key available for a fresh send", () => {
+  const { e, db, cos, lead } = setup();
+  const other = e.register("T-other", "lead", "other");
+  const owner = e.ownerCosMessage("Check progress");
+  const dead = e.send(cos, lead.address, "Check", "check", owner.id);
+  db.prepare("UPDATE items SET state='dead' WHERE id=?").run(dead.id);
+  e.reroute(cos, dead.id, other.address, null);
+  const fresh = e.send(cos, other.address, "Check", "check", owner.id);
+  assert.notEqual(fresh.id, dead.id);
+  assert.equal(db.prepare("SELECT send_body FROM items WHERE id=?").get(dead.id)!.send_body, null);
+  const inbox = e.batch.read(other);
+  assert.equal(inbox.count, 2);
+  assert.ok(inbox.text.includes(fresh.id));
 });
 
 test("legacy-dead-letter reroute cannot leak mail or let a prior cursor consume a new arrival", () => {

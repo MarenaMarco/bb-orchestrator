@@ -180,7 +180,7 @@ function List({ b, off, toggle }: { b: Extract<Block, { kind: "list" }>; off: Re
         {b.title ? <span className={LABEL}>{b.title}</span> : null}
         <span className="ml-auto text-muted-foreground">{b.selectable ? `${n} of ${b.items.length} selected` : `${b.items.length} items`}</span>
       </div>
-      <ul className="m-0 grid max-h-64 list-none gap-0 divide-y overflow-y-auto border-y p-0">
+      <ul className="m-0 max-h-64 list-none divide-y overflow-y-auto border-y p-0">
         {b.items.map((it, i) => (
           <li key={i} className={cn("flex min-h-9 items-center [@media(pointer:coarse)]:min-h-11 gap-2 px-3 py-1.5 text-sm", off.has(i) && "text-muted-foreground line-through")}>
             {b.selectable && toggle ? (
@@ -188,8 +188,10 @@ function List({ b, off, toggle }: { b: Extract<Block, { kind: "list" }>; off: Re
                 <Checkbox data-list-item={i} checked={!off.has(i)} onCheckedChange={() => toggle(i)} aria-label={it.label} />
               </Label>
             ) : null}
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{it.url ? <UrlLink href={it.url}>{it.label}</UrlLink> : it.label}</span>
-            {it.meta ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{it.meta}</span> : null}
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 [overflow-wrap:anywhere]">
+              <span className="min-w-0 flex-[1_1_16rem]">{it.url ? <UrlLink href={it.url}>{it.label}</UrlLink> : it.label}</span>
+              {it.meta ? <span className="min-w-0 text-xs text-muted-foreground tabular-nums">{it.meta}</span> : null}
+            </div>
           </li>
         ))}
       </ul>

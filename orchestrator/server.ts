@@ -1,3 +1,5 @@
+import { ScopeConflict } from "./core/scope-discussion.ts";
+import { scopeBadge } from "./core/owner-turn.ts";
 import { projectTrails } from "./core/project-trail.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
@@ -33,7 +35,7 @@ import { organize } from "./core/settings-sections.ts";
 import { anyWindowLimit, sessionEnv, sessionRole, type SessionRole } from "./core/session-limits.ts";
 import {
   type Agents,
-  answerBody,
+  answerBody, scopeDiscussBody, scopeRespondBody, withdrawAndChooseBody,
   archiveBody,
   outputRemoveBody,
   pinBody,
@@ -95,7 +97,7 @@ import { pruneWriteReceipts, tuneConnection, tx, type Db } from "./core/db.ts";
 import { deliverableIndex, deliverableRows, deliverableWhole } from "./core/deliverables-view.ts";
 import { atMost, cardSize, SIZE_READ_MS, SIZE_READS_AT_ONCE, within } from "./core/merge-size.ts";
 import { type CompactAnchor, type DeliverResult, Engine, type IntentKind, type MoveForwardRow, type SpawnIntent, type MoveForwardVia, OUTPUT_KINDS, parseSince, type PrResult, type Settings, WAIT_WHEN } from "./core/engine.ts";
-import { ROLE_TOOLS_KEY, roleToolsChanges } from "./core/role-tools.ts";
+import { ROLE_TOOLS_KEY, roleToolsChanges, effectiveRoleTools } from "./core/role-tools.ts";
 import { PINS_MAX } from "./core/pins.ts";
 import { pageBackground } from "./core/page-background.ts";
 import { contentWidth } from "./core/content-width.ts";
@@ -217,6 +219,7 @@ export default async function plugin(bb: BbPluginApi) {
           ctx.addIssue({ code: "custom", message: problem });
         }
       }), default: "" },
+    scopeDiscussion: { type: "boolean", label: "Discuss questions on new scoping cards before choosing", default: false },
     batchInbox: { type: "boolean", label: "Batched inbox: one debounced wake per recipient instead of each message into a turn (on, the default; off: per-message delivery)", default: true },
     inboxDebounceMs: { type: "number", label: "Inbox wake debounce (milliseconds)", default: 2000 },
     inboxGapMs: { type: "number", label: "Lead wake gap: least time between two inbox wakes of the same lead; the owner's items and overdue items skip it (milliseconds, 0 = off)", default: 120000 },
@@ -458,7 +461,7 @@ export default async function plugin(bb: BbPluginApi) {
         return repos.length === 1 ? repos[0]!.remote ?? null : null;
       } catch { return null; }
     }, deliver, mirror, changed, log: (m) => bb.log.warn(m), cardUp: (d) => void pushCard(d), delivered: (d) => void pushDelivered(d), files: () => ({ dir: join(stateDir(), "deliverables"), kept: join(stateDir(), "threads") }), readPr: (url, signal) => openPrs.readWait(url, signal), releaseHostOfflineWake: (a, queuedMessageId, claim) => releaseHostOfflineWake(a, queuedMessageId, claim) },
-    { ownerActionRecheckMs: Math.max(1, cfg.ownerActionRecheckHours * 3_600_000), ownerActionStaleMs: Math.max(1, cfg.ownerActionStaleHours * 3_600_000), escalateMs: cfg.escalateMinutes * 60_000, timeoutPlanRule: cfg.timeoutPlanRule?.trim() ?? "", resendMs: cfg.resendMinutes * 60_000, owner: cfg.ownerName, pokemon: cfg.pokemon, batchInbox: cfg.batchInbox, inboxDebounceMs: Math.min(60000, Math.max(0, cfg.inboxDebounceMs || 2000)), inboxGapMs: gapMs(cfg.inboxGapMs), inboxSteerAfterMs: steerMs(cfg.inboxSteerAfterMs), personas: loadPack(cfg.personaPack) },
+    { ownerActionRecheckMs: Math.max(1, cfg.ownerActionRecheckHours * 3_600_000), ownerActionStaleMs: Math.max(1, cfg.ownerActionStaleHours * 3_600_000), escalateMs: cfg.escalateMinutes * 60_000, timeoutPlanRule: cfg.timeoutPlanRule?.trim() ?? "", resendMs: cfg.resendMinutes * 60_000, owner: cfg.ownerName, pokemon: cfg.pokemon, scopeDiscussion: cfg.scopeDiscussion, batchInbox: cfg.batchInbox, inboxDebounceMs: Math.min(60000, Math.max(0, cfg.inboxDebounceMs || 2000)), inboxGapMs: gapMs(cfg.inboxGapMs), inboxSteerAfterMs: steerMs(cfg.inboxSteerAfterMs), personas: loadPack(cfg.personaPack) },
   );
   validateTimeoutPlanRule = (id) => engine.timeoutPlanRuleProblem(id);
   const openPrs = registerOpenPrs(bb, engine, () => cfg);
@@ -523,6 +526,22 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  let roleToolCheck = Promise.resolve();
+  const checkRoleTools = (enabled: boolean) => {
+    roleToolCheck = roleToolCheck.then(async () => {
+      const kept = await bb.storage.kv.get<unknown>(ROLE_TOOLS_KEY);
+      if (disposed) return;
+      const { baseline, changes } = roleToolsChanges(kept, effectiveRoleTools(TOOLS_BY_ROLE, enabled));
+      if (changes.length) {
+        const told = engine.roleToolsChanged(changes);
+        bb.log.info(`role tools: ${changes.map((c) => c.role).join(", ")} changed; told ${told.join(", ") || "no running agent"}`);
+        void flush();
+      }
+      if (JSON.stringify(baseline) !== JSON.stringify(kept)) await bb.storage.kv.set(ROLE_TOOLS_KEY, baseline);
+    }).catch(logUnlessDisposed("role tools"));
+    return roleToolCheck;
+  };
+
   settings.onChange((next) => {
     if (next.pushNeedsYou && !cfg.pushNeedsYou) void resumePush().catch(logUnlessDisposed("push: resume"));
     const notifyFlip = next.notifyOnlyOrchestrator !== cfg.notifyOnlyOrchestrator;
@@ -530,7 +549,8 @@ export default async function plugin(bb: BbPluginApi) {
     reviewQueue.changed();
     changed(EVERYTHING);
     const before = engine.settings;
-    engine.settings = { ownerActionRecheckMs: Math.max(1, next.ownerActionRecheckHours * 3_600_000), ownerActionStaleMs: Math.max(1, next.ownerActionStaleHours * 3_600_000), escalateMs: next.escalateMinutes * 60_000, timeoutPlanRule: next.timeoutPlanRule?.trim() ?? "", resendMs: next.resendMinutes * 60_000, owner: next.ownerName, pokemon: next.pokemon, batchInbox: next.batchInbox, inboxDebounceMs: Math.min(60000, Math.max(0, next.inboxDebounceMs || 2000)), inboxGapMs: gapMs(next.inboxGapMs), inboxSteerAfterMs: steerMs(next.inboxSteerAfterMs), personas: loadPack(next.personaPack) };
+    engine.settings = { ownerActionRecheckMs: Math.max(1, next.ownerActionRecheckHours * 3_600_000), ownerActionStaleMs: Math.max(1, next.ownerActionStaleHours * 3_600_000), escalateMs: next.escalateMinutes * 60_000, timeoutPlanRule: next.timeoutPlanRule?.trim() ?? "", resendMs: next.resendMinutes * 60_000, owner: next.ownerName, pokemon: next.pokemon, scopeDiscussion: next.scopeDiscussion, batchInbox: next.batchInbox, inboxDebounceMs: Math.min(60000, Math.max(0, next.inboxDebounceMs || 2000)), inboxGapMs: gapMs(next.inboxGapMs), inboxSteerAfterMs: steerMs(next.inboxSteerAfterMs), personas: loadPack(next.personaPack) };
+    if (engine.settings.scopeDiscussion !== before.scopeDiscussion) void checkRoleTools(engine.settings.scopeDiscussion);
     if (engine.settings.inboxGapMs !== before.inboxGapMs || engine.settings.inboxSteerAfterMs !== before.inboxSteerAfterMs) void flush();
     reloadMemory();
     if (notifyFlip) void notifyOnly();
@@ -730,7 +750,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (flushAfter) void flush();
       return ok(out);
     } catch (e) {
-      return fail(errText(e));
+      return fail(e instanceof ScopeConflict ? JSON.stringify({ status: 409, message: e.message, delta: e.delta }) : errText(e));
     }
   };
   const optionsSchema = z.array(z.object({ label: z.string().min(1).max(80), detail: z.string().max(300).optional() })).min(2).max(4);
@@ -805,6 +825,14 @@ export default async function plugin(bb: BbPluginApi) {
         const d = engine.forward(a, p.id, p.note ?? null, p.scope_task ?? null);
         return d.orchestrator.scope ? `Filed ${d.id} on the project's card in Projects (${scopeWhere(a.project, d.orchestrator.scope_task)}: no CoS triage; the CoS gets a read-only copy).` : `Filed ${d.id} with the CoS.`;
       }),
+  });
+
+  bb.agents.registerTool({
+    name: "orch_scope_respond",
+    description: "Lead only. Reply to one pending owner note on your scope question. Reuse retryKey only for an identical retry. To revise the card use orch_ask with revises and why.",
+    presentation: { label: { pending: "Replying on a scope question", completed: "Replied on a scope question" } },
+    parameters: scopeRespondBody,
+    execute: (body, { threadId }) => run(threadId, a => JSON.stringify(engine.scopeRespond(a, body))),
   });
 
   bb.agents.registerTool({
@@ -1069,7 +1097,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.registerTool({
     name: "orch_send",
-    description: "Without severity, mail is low urgency (waits for the next digest); set severity=\"ACTION\" or needs_reply=true for a high-urgency wake. When delegating an owner request, the CoS must set ref to the owner.cos message id so the lead result comes back to the owner. Leads answering the CoS must reference its delegation message id. Message another agent by address (cos, steward, lead:<project>, thread:<project>:<n>). A thread may message only its lead; lead-to-lead is copied to the CoS. `key` makes a retry safe; `ref` names the decision a relay is about, or the message (i-…) you are answering: that closes it as replied, so a reply needs no separate ack. With batchInbox on: a reply never acknowledges unread mail (use the digest cursor).",
+    description: "Without severity, mail is low urgency (waits for the next digest); set severity=\"ACTION\" or needs_reply=true for a high-urgency wake. When delegating an owner request, the CoS must set ref to the owner.cos message id so the lead result comes back to the owner. Leads answering the CoS must reference its delegation message id. Message another agent by address (cos, steward, lead:<project>, thread:<project>:<n>). A thread may message only its lead; lead-to-lead is copied to the CoS. Reuse `key` across recipients. For the same recipient, retry with the same text and ref or use a new key. `ref` names the decision a relay is about, or the message (i-…) you are answering: that closes it as replied, so a reply needs no separate ack. With batchInbox on: a reply never acknowledges unread mail (use the digest cursor).",
     presentation: { label: { pending: "Sending a message", completed: "Sent a message" } },
     parameters: z.object({ to: z.string(), text: z.string().min(1).max(4000), key: z.string().max(80).optional(), ref: z.string().optional(), severity: z.enum(["INFO", "ACTION"]).optional(), needs_reply: z.boolean().optional(), due_at: z.number().int().nonnegative().optional() }),
     execute: (p, { threadId }) => run(threadId, (a) => {
@@ -2450,10 +2478,11 @@ export default async function plugin(bb: BbPluginApi) {
     const mem = memorySetup({ role, project }, context.project.name, context.environment.path, memory, memoryProjectsNow, cfg.ownerName);
     if (mem.map) recordFolder(mem.map.folder, mem.map.project);
     return {
-      tools: [...TOOLS_BY_ROLE[role], ...mem.tools],
+      tools: [...effectiveRoleTools(TOOLS_BY_ROLE, engine.settings.scopeDiscussion)[role], ...mem.tools],
       skills: mem.tools.length ? ["orchestrator", "memory"] : ["orchestrator"],
       instructions: [
         roleBrief(ownerWords(cfg.ownerName))[role],
+        role === "lead" && engine.settings.scopeDiscussion && "For a scope discussion use orch_scope_respond(decisionId, replyTo, text, retryKey) for each pending owner note. Acknowledging mail leaves the turn open. Use orch_ask(revises, why) to revise your own question.",
         role === "thread"
           ? "Use orch_ask to ask your lead to file each external action the owner must take. Include the exact command, interactive steps, link, bb destination and step, Secrets request name, or a one-line reason for manual work. You can list existing actions and update them with orch_owner_action when you have authority."
           : "Record each human-only step with orch_owner_action and its human_only category as soon as it comes up. Give the exact command, an interactive command with up to three steps, a link, a bb destination and step, or a Secrets request name. Use manual with a one-line reason if none applies.",
@@ -2463,23 +2492,7 @@ export default async function plugin(bb: BbPluginApi) {
     };
   });
 
-  bb.background.service("role-tools", {
-    async start() {
-      try {
-        const kept = await bb.storage.kv.get<unknown>(ROLE_TOOLS_KEY);
-        const { baseline, changes } = roleToolsChanges(kept, TOOLS_BY_ROLE);
-        if (changes.length) {
-          const told = engine.roleToolsChanged(changes);
-          bb.log.info(`role tools: ${changes.map((c) => c.role).join(", ")} changed; told ${told.join(", ") || "no running agent"}`);
-          void flush();
-        }
-        // after the notices: a crash in between replays the same keys, which tell nobody twice
-        if (JSON.stringify(baseline) !== JSON.stringify(kept)) await bb.storage.kv.set(ROLE_TOOLS_KEY, baseline);
-      } catch (e) {
-        bb.log.warn(`role tools: ${errText(e)}`);
-      }
-    },
-  });
+  bb.background.service("role-tools", { start: () => checkRoleTools(engine.settings.scopeDiscussion) });
 
   bb.agents.contributeInstructions(({ threadId }) => {
     const a = threadId ? engine.agentByThread(threadId) : null;
@@ -3442,7 +3455,8 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
-  const card = (d: Decision, held: readonly Decision[] = []): Card => ({
+  const card = (d: Decision & Pick<Card, "discussion">, held: readonly Decision[] = []): Card => ({
+    ...(d.discussion ? { discussion: d.discussion } : {}),
     id: d.id,
     rev: d.rev,
     kind: d.kind,
@@ -3783,7 +3797,7 @@ export default async function plugin(bb: BbPluginApi) {
           cards: p.cards.map((d) => card(d)),
         })),
       );
-      return { projects, badge: projects.reduce((n, p) => n + p.cards.length, 0) };
+      return { projects, badge: scopeBadge(projects) };
     },
     async pathways({ slug, refresh }): Promise<PathwaysView> {
       const failure = (error: string, errorKind: PathwaysErrorKind | null = null): PathwaysView => ({ error, errorKind, map: null, retro: null, fetchedAt: null, refreshing: false });
@@ -4070,7 +4084,7 @@ export default async function plugin(bb: BbPluginApi) {
         return c.json({ ok: true, result: result ?? null, patch: update }, 200, { "Server-Timing": serverTiming });
       } catch (e) {
         const kind = e instanceof EngineError ? e.kind : "error";
-        return c.json({ ok: false, error: { kind, message: errText(e) } }, kind === "conflict" ? 409 : kind === "not_found" ? 404 : 422);
+        return c.json({ ok: false, error: { kind, message: errText(e), ...(e instanceof ScopeConflict ? { delta: e.delta } : {}) } }, kind === "conflict" ? 409 : kind === "not_found" ? 404 : 422);
       }
     });
 
@@ -4099,7 +4113,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   // A code the owner pastes: written to a 0600 file, never into the decision.
   const keepSecret = (id: string, rev: number, value: string, via: "desktop" | "phone" | "voice", typed: boolean) => {
-    if (engine.decision(id)?.rev !== rev) throw new EngineError("conflict", "This card has changed");
+    engine.answerable(id, rev);
     const dir = join(stateDir(), "secrets");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
@@ -4151,6 +4165,8 @@ export default async function plugin(bb: BbPluginApi) {
     const reviewed = linked && decision?.answer && engine.deliverable(linked.deliverable)?.rev === linked.rev;
     return { rev, deferredUntil: decision?.deferred?.until ?? null, ...projectPatch(decision?.project ?? null), ...(reviewed ? reviewPatch({ id: linked.deliverable }) : {}) };
   };
+  write(WRITES.scopeDiscuss, scopeDiscussBody, b => engine.scopeDiscuss(b));
+  write(WRITES.withdrawAndChoose, withdrawAndChooseBody, b => engine.withdrawAndChoose(b));
   screenWrite(
     WRITES.answer,
     answerBody,

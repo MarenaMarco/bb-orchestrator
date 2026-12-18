@@ -1,3 +1,4 @@
+import { DiscussionAnswers } from "./scope-discussion.tsx";
 import { matchesAction } from "./action-cache.ts";
 import { useActionDraft } from "./action-draft.ts";
 import { ActionError, Sent } from "./action-feedback.tsx";
@@ -129,19 +130,18 @@ export type Act = {
   secret: (card: Card, list: List, value: string) => void;
 };
 
-export function CardView({ card, list, presets, isArmed, act, mon, monType = null }: { card: Card; list: List; presets: Preset[]; isArmed: boolean; act: Act; mon: Face | null; monType?: string | null }) {
+export function CardView({ grouped = false, leadLive = true, after = () => {}, card, list, presets, isArmed, act, mon, monType = null }: { grouped?: boolean; leadLive?: boolean; after?: () => void; card: Card; list: List; presets: Preset[]; isArmed: boolean; act: Act; mon: Face | null; monType?: string | null }) {
   const projectName = useProjectName();
   const phone = useTouchPhone();
+  const ownLead = card.origin === `lead:${card.project}` && card.asker === card.origin;
   const slot = `card:${card.id}@${card.rev}`;
   const [note, setNote] = useActionDraft(slot + ":note", "");
-  // kept for the revision they were picked on (app/unticked.ts): a revision may reorder or replace the list's items
   const [picks, setPicks] = useActionDraft<Picks>(slot + ":picks", () => ({ revised: card.revised ?? 0, off: new Map() }));
   const unticked = picksFor(picks, card.revised);
   const toggle = (block: number, item: number) => setPicks((p) => togglePick(p, card.revised, block, item));
   const withLists = (n: string) => [n.trim(), untickedText(card.blocks, unticked)].filter(Boolean).join("\n\n");
   const order = cardBlockOrder(card.blocks);
   useKeys();
-  // the answer a number key picked, waiting for Enter (keys.ts); a card that changed rev starts without one
   const picked = pickedOption(card.id, card.rev);
 
   const lock = gate.lock;
@@ -191,8 +191,8 @@ export function CardView({ card, list, presets, isArmed, act, mon, monType = nul
   const showOther = card.allowText && (!phone || otherOpen || note !== "");
   const time = (
     // one fixed slot: the mark replaces the time, so marking moves nothing (on a phone, at the end of the meta line)
-    <span data-mark={mark ? "" : undefined} className={cn(WHEN, "ml-auto", phone && "w-20", mark && "font-medium")} style={{ color: markColor }}>
-      {mark ?? (phone ? ago(Date.parse(card.askedAt), Date.now()) : when(card.askedAt))}
+    <span data-mark={mark ? "" : undefined} className={cn(WHEN, "ml-auto", (phone || grouped) && "w-20", mark && "font-medium")} style={{ color: markColor }}>
+      {mark ?? (phone || grouped ? ago(Date.parse(card.askedAt), Date.now()) : when(card.askedAt))}
     </span>
   );
   const details =
@@ -204,15 +204,17 @@ export function CardView({ card, list, presets, isArmed, act, mon, monType = nul
 
   if (matchesAction(lock?.action, card.id, card.rev)) return <Sent />;
   return (
-    <Frame role="article" data-card={card.id} data-rev={card.rev} {...keyRowData(card.id, card.id)} data-asker={card.asker} data-state={state} data-accent={monType ?? undefined} aria-busy={busy || undefined} className={cn("gap-0 p-4", mine && "opacity-80")} style={accentVars(monType)}>
+    <Frame role="article" data-card={card.id} data-rev={card.rev} {...keyRowData(card.id, card.id)} data-asker={card.asker} data-state={state} data-accent={monType ?? undefined} aria-busy={busy || undefined} className={cn("gap-0", grouped ? "p-3" : "p-4", mine && "opacity-80")} style={accentVars(monType)}>
           <header className={cn("flex flex-wrap items-start", phone ? "gap-2" : "gap-3")}>
             <AgentFace face={mon} address={card.origin} size={phone ? 20 : 28} />
-            <div className={cn("min-w-0 flex-[1_1_12rem]", phone && hasMore && "cursor-pointer")} onClick={phone && hasMore ? (e) => ((e.target as HTMLElement).closest("button, a") ? undefined : setMoreOpen((o) => !o)) : undefined}>
+            <div className={cn("min-w-0", grouped ? "flex-1" : "flex-[1_1_12rem]", phone && hasMore && "cursor-pointer")} onClick={phone && hasMore ? (e) => ((e.target as HTMLElement).closest("button, a") ? undefined : setMoreOpen((o) => !o)) : undefined}>
               <h4 className="m-0 text-sm leading-5 font-semibold [overflow-wrap:anywhere]">{card.title}</h4>
               <p className={META}>
-                <span className="max-w-full truncate" title={card.project ? projectName(card.project) : undefined} style={accentTone(monType) ? { color: ACCENT, fontWeight: 600 } : undefined}>{card.project ? projectName(card.project) : "no project"}</span>
-                <span aria-hidden data-origin-lead={card.origin === `lead:${card.project}` && card.asker === card.origin ? "" : undefined}>·</span>
-                <span className="orch-mono max-w-full truncate" title={card.origin} data-origin-lead={card.origin === `lead:${card.project}` && card.asker === card.origin ? "" : undefined}>{card.origin}</span>
+                {grouped && ownLead ? null : <>
+                  <span className="max-w-full truncate" title={card.project ? projectName(card.project) : undefined} style={accentTone(monType) ? { color: ACCENT, fontWeight: 600 } : undefined}>{card.project ? projectName(card.project) : "no project"}</span>
+                  <span aria-hidden data-origin-lead={ownLead ? "" : undefined}>·</span>
+                  <span className="orch-mono max-w-full truncate" title={card.origin} data-origin-lead={ownLead ? "" : undefined}>{card.origin}</span>
+                </>}
                 {card.asker !== card.origin ? (
                   <>
                     <span aria-hidden>via</span>
@@ -286,7 +288,9 @@ export function CardView({ card, list, presets, isArmed, act, mon, monType = nul
           )}
           <Blocks blocks={card.blocks} prs={card.prs} busy={busy} draftKey={slot} onPaste={(v) => act.secret(card, list, v)} unticked={unticked} onToggle={toggle} only={order.after} />
 
-          <Options
+          {card.discussion ? (
+            <DiscussionAnswers key={card.id} card={card} discussion={card.discussion} live={leadLive} after={after} armed={isArmed} answer={(id, text) => act.answer(card, list, id, withLists(text))} />
+          ) : <Options
             disabled={busy}
             options={card.options.map((o) => ({
               key: o.id,
@@ -311,9 +315,9 @@ export function CardView({ card, list, presets, isArmed, act, mon, monType = nul
                 </>
               ) : undefined
             }
-          />
+          />}
 
-          {showOther ? (
+          {!card.discussion && showOther ? (
             phone ? (
               <div ref={otherWrap} data-other="">
                 <OtherBox value={note} onChange={setNote} disabled={busy} onSend={() => act.answer(card, list, null, withLists(note))} placeholder="Other: your own answer, or a note to go with an option. ⌘↵ sends" />
@@ -324,7 +328,7 @@ export function CardView({ card, list, presets, isArmed, act, mon, monType = nul
                 onChange={setNote}
                 disabled={busy}
                 onSend={() => act.answer(card, list, null, withLists(note))}
-                placeholder="Other: your own answer, or a note to go with an option. ⌘↵ sends"
+                placeholder={grouped ? "Answer or add a note" : "Other: your own answer, or a note to go with an option. ⌘↵ sends"}
               />
             )
           ) : null}
@@ -343,7 +347,7 @@ export function cardActions(arming: ReturnType<typeof useArming>, refetchAll: ()
   const send = (card: Card, kind: WriteKind, hide: Hide, path: string, body: unknown) => {
     if (gate.lock) return;
     if (kind !== "return" && !arming.check(card.id, card.rev)) return;
-    void write(path, body, { card: { id: card.id, rev: card.rev, hide }, kind, project: card.project, after: refetchAll });
+    void write(path, body, { keepVisible: !!card.discussion, card: { id: card.id, rev: card.rev, hide }, kind, project: card.project, after: refetchAll });
   };
   return {
     answer(card, _list, option, note) {

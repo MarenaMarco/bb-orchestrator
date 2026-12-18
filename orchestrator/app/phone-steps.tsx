@@ -1,3 +1,4 @@
+import { DiscussionAnswers } from "./scope-discussion.tsx";
 import { matchesAction } from "./action-cache.ts";
 import { useActionDraft } from "./action-draft.ts";
 import { ActionError, Sent } from "./action-feedback.tsx";
@@ -84,7 +85,7 @@ function AskNoteDock({ draftKey, noteRef, disabled, onSend }: { draftKey: string
   );
 }
 
-export function AskStep({ card, presets, arming, refetchAll, done, onBack, header = true }: { card: Card; presets: Preset[]; arming: ReturnType<typeof useArming>; refetchAll: () => void; done: () => void; onBack?: () => void; header?: boolean }) {
+export function AskStep({ leadLive = true, card, presets, arming, refetchAll, done, onBack, header = true }: { leadLive?: boolean; card: Card; presets: Preset[]; arming: ReturnType<typeof useArming>; refetchAll: () => void; done: () => void; onBack?: () => void; header?: boolean }) {
   const projectName = useProjectName();
   const act = cardActions(arming, refetchAll);
   const { lock, track, writing } = useLanded(done, card.id);
@@ -177,7 +178,9 @@ export function AskStep({ card, presets, arming, refetchAll, done, onBack, heade
             </div>
           ) : null}
         </div>
-        <Options
+        {card.discussion ? (
+          <DiscussionAnswers key={card.id} flat card={card} discussion={card.discussion} live={leadLive} after={refetchAll} armed={arming.isArmed(card.id, card.rev)} answer={answer} />
+        ) : <Options
           flat
           label="Answers"
           disabled={busy || !arming.isArmed(card.id, card.rev)}
@@ -191,7 +194,7 @@ export function AskStep({ card, presets, arming, refetchAll, done, onBack, heade
             answer: { option: o.id, armed: arming.isArmed(card.id, card.rev) },
             onPick: () => answer(o.id, noteRef.current),
           }))}
-        />
+        />}
         <Blocks blocks={card.blocks} prs={card.prs} prSize={card.prSize ?? null} busy={busy} draftKey={slot} onPaste={(v) => track(() => act.secret(card, "cards", v))} unticked={unticked} onToggle={toggle} only={shown} />
         {hasMore ? (
           <div className="mt-3.5 border-y">
@@ -212,7 +215,7 @@ export function AskStep({ card, presets, arming, refetchAll, done, onBack, heade
           </section>
         ) : null}
       </div>
-      {card.allowText ? (
+      {!card.discussion && card.allowText ? (
         <AskNoteDock draftKey={slot + ":note"} noteRef={noteRef} disabled={busy || !arming.isArmed(card.id, card.rev)} onSend={(text) => answer(null, text)} />
       ) : null}
     </>
@@ -400,7 +403,7 @@ export function ProofStep({ proof, arming, refetchAll, done, onBack, extra, dock
   );
 }
 
-export function PhoneStep({ item, presets, refetchAll, onBack, onDone, extra, dock, header = true, fits }: { item: OwnerItem; presets: Preset[]; refetchAll: () => void; onBack?: () => void; onDone?: () => void; extra?: ReactNode; dock?: ReactNode; header?: boolean; fits?: boolean }) {
+export function PhoneStep({ leadLive, item, presets, refetchAll, onBack, onDone, extra, dock, header = true, fits }: { leadLive?: boolean; item: OwnerItem; presets: Preset[]; refetchAll: () => void; onBack?: () => void; onDone?: () => void; extra?: ReactNode; dock?: ReactNode; header?: boolean; fits?: boolean }) {
   const projectName = useProjectName();
   const fit = fits ?? !!onBack;
   usePaneFits(fit);
@@ -415,7 +418,7 @@ export function PhoneStep({ item, presets, refetchAll, onBack, onDone, extra, do
   const sentHere = matchesAction(gate.lock?.action, sentId, item.kind === "interaction" ? undefined : rev);
   const body =
     item.kind === "card" ? (
-      <AskStep card={item.card} presets={presets} arming={arming} refetchAll={refetchAll} done={done} onBack={onBack} header={header} />
+      <AskStep leadLive={leadLive} card={item.card} presets={presets} arming={arming} refetchAll={refetchAll} done={done} onBack={onBack} header={header} />
     ) : item.kind === "review" ? (
       <ProofStep proof={item.proof} arming={arming} refetchAll={refetchAll} done={done} onBack={onBack} extra={extra} dock={dock} header={header} />
     ) : item.kind === "action" ? (

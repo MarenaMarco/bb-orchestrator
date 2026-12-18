@@ -6,14 +6,14 @@ type Trail = NonNullable<Projects[number]["trail"]>;
 export function projectTrails(db: Db, projects: string[]): Map<string, Trail> {
   const messages =
     db.prepare(`SELECT i.id, i.state delivery, (i.about IS NULL OR i.about NOT LIKE 'decision:%') steer, i.body text, i.created_at at, a.at ackAt, i.note,
-    EXISTS (SELECT 1 FROM items WHERE sender='person' AND send_key='copy:cos:'||i.id) copied
+    EXISTS (SELECT 1 FROM items WHERE sender='person' AND recipient='cos' AND send_key='copy:cos:'||i.id) copied
     FROM items i LEFT JOIN events a ON a.seq=(SELECT seq FROM events WHERE project=? AND at >= i.closed_at
       AND ref=i.id AND kind='direct-answer' ORDER BY at LIMIT 1)
     WHERE i.recipient=? AND i.kind='owner.message' ORDER BY i.created_at DESC LIMIT 3`);
   const cards = db.prepare(`SELECT id, NULL delivery, 0 steer, trim(coalesce(json_extract(json,'$.answer.label'),'') || ' ' ||
     coalesce(json_extract(json,'$.answer.text'),'')) text, json_extract(json,'$.answer.at') at,
     json_extract(json,'$.ack.at') ackAt, json_extract(json,'$.ack.note') note,
-    EXISTS (SELECT 1 FROM items WHERE sender='person' AND send_key='cos-copy:'||decisions.id) copied
+    EXISTS (SELECT 1 FROM items WHERE sender='person' AND recipient='cos' AND send_key='cos-copy:'||decisions.id) copied
     FROM decisions WHERE project=? AND json_extract(json,'$.answer.at') IS NOT NULL
     AND json_extract(json,'$.orchestrator.status_ask') IS NULL AND asker=? AND json_extract(json,'$.answer.by')='person' ORDER BY json_extract(json,'$.answer.at') DESC LIMIT 3`);
   const nextStatus = db.prepare("SELECT at, value FROM events WHERE project=? AND kind='lead-status' AND at>? ORDER BY at,seq LIMIT 1");
