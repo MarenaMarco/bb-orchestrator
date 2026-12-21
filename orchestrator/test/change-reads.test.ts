@@ -1193,3 +1193,46 @@ test("a damaged lead status reads as no status, and the healthy projects beside 
   assert.ok(kite.tasks.some((t) => t.step !== null), "the healthy project's tasks keep their steps on the board");
   assert.ok(board.projects.some((p) => p.slug === "fjord-mobile"), "the damaged project's tasks still show, without steps");
 });
+
+test("scope discussion routes follow live settings, return current conflicts and refresh the card", async (tc) => {
+  const h = await host();
+  tc.after(() => h.close());
+  const e = h.seedEngine;
+  const enable = (scopeDiscussion: boolean) => {
+    for (const f of h.settingsChange) f({ ...h.settingsValues(), scopeDiscussion });
+    e.settings = { ...e.settings, scopeDiscussion };
+  };
+  enable(true);
+  const lead = e.register("T-reports", "lead", "reports");
+  const task = e.openTask(lead, "Timing");
+  const d = e.ask(lead, { title: "Timing", question: "When?", options: [{ label: "Daily" }, { label: "On demand" }], scopeTask: task.id });
+  const read = async () => rpcContract.scope.output.parse(await h.read("scope")).projects.find(p => p.slug === "reports")!.cards[0]!;
+  assert.equal((await read()).discussion?.nextActor, "owner");
+  const request = { decisionId: d.id, revision: d.rev, text: "CSV?", retryKey: "first" };
+  const { result } = await h.post(WRITES.scopeDiscuss, request);
+  assert.deepEqual((await h.post(WRITES.scopeDiscuss, request)).result, result);
+  const stale = await h.post(WRITES.answer, { id: d.id, rev: d.rev, option: "1", text: null, via: "phone" }, 409);
+  const secret = await h.post(WRITES.secret, { id: d.id, rev: d.rev, value: "test", via: "phone" }, 409);
+  assert.deepEqual(secret.error.delta, stale.error.delta);
+  assert.equal(stale.error.delta.revision, result.revision);
+  assert.deepEqual(stale.error.delta.discussion, result.discussion);
+  const response = { decisionId: d.id, replyTo: result.id, text: "Yes", retryKey: "first" };
+  assert.equal((await h.tool("orch_scope_respond", response, h.seeded.cos.threadId)).ok, false);
+  assert.equal((await h.tool("orch_scope_respond", response, lead.threadId)).ok, true);
+  const current = await read();
+  assert.equal(current.discussion?.replies[0]?.text, "Yes");
+  const next = (await h.post(WRITES.scopeDiscuss, { ...request, revision: current.rev, retryKey: "next" })).result;
+  const choose = { decisionId: d.id, revision: next.revision, turn: next.discussion.turn, pendingNoteIds: [next.id], option: "2" };
+  await h.post(WRITES.withdrawAndChoose, { ...choose, turn: 0 }, 409);
+  enable(false);
+  assert.equal((await read()).discussion, undefined);
+  await h.post(WRITES.scopeDiscuss, request, 422);
+  await h.post(WRITES.withdrawAndChoose, choose, 422);
+  assert.equal((await h.tool("orch_scope_respond", response, lead.threadId)).ok, false);
+  enable(true);
+  await h.post(WRITES.withdrawAndChoose, choose);
+  assert.equal(e.decision(d.id)?.answer?.option, "2");
+  for (const table of ["scope_messages", "scope_cards", "scope_cycles"]) {
+    for (const method of ["scope", "feed", "feedThread", "cosLine"] as const) assert.ok(touches({ tables: [table] }, method));
+  }
+});

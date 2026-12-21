@@ -4,6 +4,10 @@ import type { Role } from "./model.ts";
 
 export const ROLE_TOOLS_KEY = "roleTools";
 
+export function effectiveRoleTools(tools: Record<Role, string[]>, scopeDiscussion: boolean) {
+  return scopeDiscussion ? { ...tools, lead: [...tools.lead, "orch_scope_respond"] } : tools;
+}
+
 const baselineSchema = z.record(z.string(), z.object({ tools: z.array(z.string()), gen: z.number().int().nonnegative() }));
 export type RoleToolsBaseline = z.infer<typeof baselineSchema>;
 export type RoleToolsChange = { role: Role; key: string; body: string };
@@ -35,6 +39,7 @@ export function roleToolsChanges(kept: unknown, current: Readonly<Record<Role, r
     baseline[role] = { tools, gen };
     const added = tools.filter((t) => !before.includes(t));
     const removed = before.filter((t) => !tools.includes(t));
+    if (role === "lead" && !added.length && removed.length === 1 && removed[0] === "orch_scope_respond") continue;
     changes.push({ role, key: `${role}:${gen}:${listKey(tools)}`, body: noticeBody(added, removed) });
   }
   return { baseline, changes };

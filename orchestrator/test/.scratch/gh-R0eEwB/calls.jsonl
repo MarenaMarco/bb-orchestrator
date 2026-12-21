@@ -1,0 +1,4 @@
+{"args":["search","prs","--author","dev-one","--state","open","--archived=false","--sort","updated","--order","desc","--limit","251","--json","url,number,title,repository,updatedAt,isDraft"],"prompt":"1"}
+{"args":["pr","view","https://github.com/acme-co/widgets/pull/7","--json","url,body,isDraft,headRefName,headRefOid,baseRefName,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,reviews,author,reviewRequests"],"prompt":"1"}
+{"args":["pr","view","https://github.com/acme-co/widgets/pull/11","--json","url,body,isDraft,headRefName,headRefOid,baseRefName,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,reviews,author,reviewRequests"],"prompt":"1"}
+{"args":["api","--method","GET","repos/acme-co/widgets/rules/branches/main"],"prompt":"1"}

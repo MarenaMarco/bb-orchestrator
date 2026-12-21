@@ -1,3 +1,4 @@
+import { needsOwnerTurn } from "./owner-turn.ts";
 import type { Agents, BoardAttachments, BoardTask, Card, Projects } from "../contract.ts";
 import { BUSY_STATUSES } from "./attach-state.ts";
 import { stripMarkdown } from "./owner.ts";
@@ -316,6 +317,7 @@ export function deriveWorkstreams({
   for (const item of items) {
     if (item.project && item.project !== project.slug) continue;
     if (item.kind === "card") {
+      if (!needsOwnerTurn(item.card.discussion)) continue;
       cardItemById.set(item.id, item);
       const isPlan = item.card.kind === "plan";
       const entry = { id: item.id, merge: item.card.merge, plan: isPlan, at: item.at };

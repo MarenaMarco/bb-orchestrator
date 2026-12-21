@@ -33,6 +33,16 @@ const card = (id: string, options: string[], over: Record<string, unknown> = {})
   deferredUntil: null, deferred: false, returnedAt: null, blocks: [], prs: [], ...over,
 });
 const LONG = card("d-long", [LABEL, UNBROKEN, "Wait"]);
+const SOURCES = card("d-sources", ["Use selected sources", "Wait"], {
+  title: "Which sources should we read?",
+  blocks: [{
+    kind: "list", title: "Sources to read (untick to drop)", selectable: true,
+    items: Array.from({ length: 7 }, (_, i) => ({
+      label: i === 0 ? UNBROKEN : `#customer-feedback, #desktop-feedback, beta-feedback (posts, votes, comments, status) ${i}`,
+      meta: i === 1 ? "source-access-pending-confirmation-from-owner" : "since 2024, awaiting access",
+    })),
+  }],
+});
 const WIDE = card("d-wide", [WIDE16, "Wait"], { title: "Made-up short ask?" });
 const PR_URL = "https://github.com/example-org/made-up-repo/pull/12345";
 const MERGE = card("d-merge", ["Merge it now", "Wait"], {
@@ -159,10 +169,11 @@ async function surfaces(): Promise<Surface[]> {
       : h("div", { "data-desktop-projects": "", style: { height: "100dvh" } }, h("style", null, desktopCss + rail.railCss + answerCss), sheet);
   }
 
-  function Needs({ w }: { w: number }) {
+  function Needs({ w, sources = false }: { w: number; sources?: boolean }) {
     const root = useRef<HTMLDivElement>(null);
     const arming = useArming(root);
     const act = cardActions(arming, () => {});
+    if (sources) return wideShell(w, h(CardView, { card: SOURCES as never, grouped: true, list: "cards", presets: [], isArmed: false, act, mon: null }), 320);
     return h("div", { ref: root, style: { maxWidth: w >= 1000 ? "48rem" : undefined, padding: 16 } },
       h("style", null, answerCss),
       h(CardView, { card: LONG as never, list: "cards", presets: [], isArmed: false, act, mon: null }));
@@ -353,6 +364,7 @@ async function surfaces(): Promise<Surface[]> {
       render: async (w) => h(Sheet, { w, id: `${PROMPT.threadId}/${PROMPT.id}`, panelWidth: pw }),
     })),
     { name: "docked sheet, a prompt", at: [350, 390], card: "[data-ask-sheet] [data-card]", text: "h4", render: async (w) => h(Sheet, { w, id: `${PROMPT.threadId}/${PROMPT.id}` }) },
+    { name: "scoping source list", at: [1440, 390], phone: true, card: '[data-block="list"]', text: "ul", render: async (w) => h(Needs, { w, sources: true }) },
     { name: "needs you", at: [1440, 350, 390], phone: true, card: "[data-card]", text: "h4", render: async (w) => h(Needs, { w }) },
     {
       name: "alerts", at: [1440, 350, 390], phone: true, card: "[data-alert]", text: "[data-alert] > div:last-child",
@@ -558,6 +570,15 @@ async function lay(browser: Browser, s: Surface, at: Width, css: string, bb: { d
         textMin = textMin === null ? tw : Math.min(textMin, tw);
         if (tw < min) found.push(`${id}: text column ${tw}px, under ${min}px`);
       }
+      for (const row of c.querySelectorAll<HTMLElement>('[data-block="list"] li')) {
+        const bounds = row.getBoundingClientRect();
+        for (const text of row.querySelectorAll("span")) {
+          const box = text.getBoundingClientRect();
+          if (box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1 || box.left < bounds.left - 1 || box.right > bounds.right + 1) {
+            found.push(`${id}: ${name(text)} extends outside its list row`);
+          }
+        }
+      }
       for (const badge of c.querySelectorAll<HTMLElement>('[data-slot="badge"]')) {
         const box = badge.getBoundingClientRect();
         if (!box.height) continue;
@@ -598,8 +619,10 @@ async function lay(browser: Browser, s: Surface, at: Width, css: string, bb: { d
       const name = el.getAttribute("aria-label") || el.textContent?.trim().slice(0, 60) || el.tagName;
       const after = getComputedStyle(el, "::after");
       const hit = after.content !== "none" && after.content !== "normal";
-      const width = Math.max(b.width, hit ? parseFloat(after.width) || 0 : 0);
-      const height = Math.max(b.height, hit ? parseFloat(after.height) || 0 : 0);
+      const label = el.closest("label");
+      const target = label?.control === el ? label.getBoundingClientRect() : null;
+      const width = Math.max(b.width, target?.width ?? 0, hit ? parseFloat(after.width) || 0 : 0);
+      const height = Math.max(b.height, target?.height ?? 0, hit ? parseFloat(after.height) || 0 : 0);
       if (width < 43.5 || height < 43.5) smallTargets.push(`${name}: ${Math.round(width)}x${Math.round(height)}`);
       if (b.left < inset - 1 || b.right > innerWidth - inset + 1) unsafe.push(name);
       if (el.matches('textarea,input:not([type="checkbox"],[type="radio"])') && parseFloat(getComputedStyle(el).fontSize) < 16) inputs.push(name);

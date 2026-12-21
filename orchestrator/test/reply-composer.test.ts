@@ -108,6 +108,7 @@ const changes = () => {
   return r.slice(r.indexOf("{asking ? ("), r.indexOf(") : (", r.indexOf("{asking ? (")));
 };
 const BOXES = [
+  { name: "scope discussion", file: "app/scope-discussion.tsx", s: () => fnOf("app/scope-discussion.tsx", "DiscussionComposer"), field: 'aria-label="Discuss"', send: 'aria-label="Send follow-up"' },
   { name: "the box to a lead", file: "app/direct-line.tsx", s: () => fnOf("app/direct-line.tsx", "Composer"), field: "aria-label={`Message to lead:${project.slug}`}", send: "data-direct-send={project.slug}" },
   { name: "a card's Other", file: "app/answer-ui.tsx", s: () => fnOf("app/answer-ui.tsx", "OtherBox"), field: 'data-note=""', send: 'data-note-send=""' },
   { name: "an alert's reply", file: "app/alerts.tsx", s: () => fnOf("app/alerts.tsx", "CosReplyBox"), field: 'data-reply-text=""', send: "data-reply-send={about}" },
@@ -222,7 +223,7 @@ test("every field is a boxed ReplyField, never a controlled textarea, and there 
   const users = appFiles().filter((f) => /from "\.\/ui\/textarea\.tsx"|<textarea\b/.test(code(src(f))));
   assert.deepEqual(users, ["app/reply-composer.tsx"]);
   const fields = Object.fromEntries(appFiles().map((f) => [f, code(src(f)).match(/<ReplyField\b/g)?.length ?? 0]).filter(([, n]) => n));
-  assert.deepEqual(fields, { "app/alerts.tsx": 1, "app/answer-ui.tsx": 1, "app/deliverables.tsx": 2, "app/direct-line.tsx": 1, "app/owner-reply.tsx": 1, "app/pathways.tsx": 2, "app/phone-steps.tsx": 2, "app/tell-lead.tsx": 1 });
+  assert.deepEqual(fields, { "app/alerts.tsx": 1, "app/answer-ui.tsx": 1, "app/deliverables.tsx": 2, "app/direct-line.tsx": 1, "app/owner-reply.tsx": 1, "app/pathways.tsx": 2, "app/phone-steps.tsx": 2, "app/scope-discussion.tsx": 1, "app/tell-lead.tsx": 1 });
   // a decision option's label is one line on the card it files: the box keeps no newline
   assert.match(code(src("app/pathways.tsx")), /label: event\.target\.value\.replace\(\/\\s\*\\n\\s\*\/g, " "\)/);
 });
@@ -246,7 +247,7 @@ test("CompactBar users share one layout", () => {
   const grids = appFiles().filter((f) => /grid-cols-\[minmax\(0,1fr\)_auto\]|grid-template-columns: minmax\(0, 1fr\) auto/.test(code(src(f))));
   assert.deepEqual(grids, ["app/reply-composer.tsx"]);
   const users = Object.fromEntries(appFiles().map((f) => [f, code(src(f)).match(/<CompactBar\b/g)?.length ?? 0]).filter(([, n]) => n));
-  assert.deepEqual(users, { "app/alerts.tsx": 1, "app/answer-ui.tsx": 1, "app/deliverables.tsx": 1, "app/direct-line.tsx": 1, "app/how-it-works.tsx": 1, "app/owner-reply.tsx": 1, "app/pathways.tsx": 2, "app/phone-steps.tsx": 1 });
+  assert.deepEqual(users, { "app/alerts.tsx": 1, "app/answer-ui.tsx": 1, "app/deliverables.tsx": 1, "app/direct-line.tsx": 1, "app/how-it-works.tsx": 1, "app/owner-reply.tsx": 1, "app/pathways.tsx": 2, "app/phone-steps.tsx": 1, "app/scope-discussion.tsx": 1 });
   // Other is drawn by OtherBox only: the two Needs you cards and a question card use it
   assert.equal(code(src("app/needs-you.tsx")).match(/<OtherBox\b/g)?.length, 2);
   assert.equal(code(src("app/question-card.tsx")).match(/<OtherBox\b/g)?.length, 1);
@@ -348,7 +349,7 @@ test("a deliverable's next move: unchanged, the field, then Request changes and 
   assert.ok(!prop(changes(), "field").includes("data-next-text"), "not the change box's field");
   const rows = [...s.matchAll(/<div className="flex flex-wrap justify-end gap-2">([^]*?)<\/div>/g)].map((m) => m[1]!);
   assert.equal(rows.length, 1, "the next move's row");
-  assert.match(rows[0]!, /<Btn data-changes=\{d\.id\}[^]*Request changes[^]*<Btn\s+tone="primary"\s+data-approve=\{d\.id\}\s+data-next-send=\{action \? d\.id : undefined\}[^]*\{action \? "Send to lead" : "Done, nothing more"\}/);
+  assert.match(rows[0]!, /<Btn data-changes=\{d\.id\}[^]*Request changes[^]*<Btn\s+tone="primary"\s+data-approve=\{d\.id\}\s+data-next-send=\{action \? d\.id : undefined\}[^]*\{action \? "Send to lead" : d\.scope \? "Approve" : "Done, nothing more"\}/);
   // the hint, once: the button's title and one muted line under the row (a phone has no hover), always mounted
   assert.equal(s.match(/data-approve-hint/g)?.length ?? 0, 1, "one muted line");
   assert.match(s, /<p data-approve-hint="" className="m-0 text-right text-xs text-muted-foreground">/);

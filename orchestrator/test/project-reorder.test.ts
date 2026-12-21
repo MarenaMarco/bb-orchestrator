@@ -44,7 +44,7 @@ test("list-reorder-drag dropIndexAt and autoScrollDelta handle boundaries and mi
   assert.ok(autoScrollDelta(430, 100, 400) > autoScrollDelta(370, 100, 400));
 });
 
-test("project-reorder-model includes scoping projects and excludes held/quiet/archived, uses server previews, and maps keyboard", () => {
+test("project-reorder-model excludes scoping, held, quiet and archived projects, uses server previews, and maps keyboard", () => {
   assert.deepEqual(moveItem(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
   assert.deepEqual(moveItem(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
   assert.deepEqual(moveItem(["a", "b", "c"], 1, 1), ["a", "b", "c"]);
@@ -74,15 +74,15 @@ test("project-reorder-model includes scoping projects and excludes held/quiet/ar
 
   const itemsByProject = new Map([["alpha", [{ id: "c1", kind: "card" as const, project: "alpha", at: 1, title: "Ask", card: {} as never }]]]);
   const { items, excludedCount } = reorderableProjects(projects, itemsByProject);
-  assert.deepEqual(items.map((i) => i.slug), ["zeta", "alpha", "mid", "scoping-one"]);
-  assert.equal(excludedCount, 2);
+  assert.deepEqual(items.map((i) => i.slug), ["zeta", "alpha", "mid"]);
+  assert.equal(excludedCount, 3);
 
   const previews = { needsYou: ["alpha", "held-one", "zeta", "mid", "scoping-one"], recent: ["mid", "scoping-one", "alpha", "zeta"] };
-  assert.deepEqual(draftSlugsForMode(items, "priority", [], previews), ["zeta", "mid", "scoping-one", "alpha"]);
-  assert.deepEqual(draftSlugsForMode(items, "alpha", [], previews), ["alpha", "mid", "scoping-one", "zeta"]);
-  assert.deepEqual(draftSlugsForMode(items, "needs_you", [], previews), ["alpha", "zeta", "mid", "scoping-one"]);
-  assert.deepEqual(draftSlugsForMode(items, "recent", [], previews), ["mid", "scoping-one", "alpha", "zeta"]);
-  assert.deepEqual(draftSlugsForMode(items, "custom", ["mid", "zeta"], previews), ["mid", "zeta", "scoping-one", "alpha"]);
+  assert.deepEqual(draftSlugsForMode(items, "priority", [], previews), ["zeta", "mid", "alpha"]);
+  assert.deepEqual(draftSlugsForMode(items, "alpha", [], previews), ["alpha", "mid", "zeta"]);
+  assert.deepEqual(draftSlugsForMode(items, "needs_you", [], previews), ["alpha", "zeta", "mid"]);
+  assert.deepEqual(draftSlugsForMode(items, "recent", [], previews), ["mid", "alpha", "zeta"]);
+  assert.deepEqual(draftSlugsForMode(items, "custom", ["mid", "zeta"], previews), ["mid", "zeta", "alpha"]);
 });
 
 test("project-reorder UI gates edits until pref+previews load, surfaces error+Retry, and keeps UI rules", async () => {
@@ -109,7 +109,6 @@ test("project-reorder UI gates edits until pref+previews load, surfaces error+Re
     activeProject("held-one", "normal", { heldAt: 100 }),
   ] as never[];
 
-  // Loading state: pref/previews not resolved yet -> loading skeleton, presets & Save disabled
   const loadingHtml = renderToStaticMarkup(
     h(ProjectReorderPanel, { open: true, useSheet: false, projects, onClose() {}, after() {} }),
   );
@@ -117,7 +116,6 @@ test("project-reorder UI gates edits until pref+previews load, surfaces error+Re
   assert.doesNotMatch(loadingHtml, /data-reorder-row/);
   assert.match(loadingHtml, /disabled=""[^>]*data-reorder-save|data-reorder-save=""[^>]*disabled/);
 
-  // Error state: pref RPC failed -> error message + Retry button, Save disabled
   sdkApp.stubQueryErrors.projectOrderPref = new Error("offline");
   try {
     const errHtml = renderToStaticMarkup(
@@ -130,7 +128,6 @@ test("project-reorder UI gates edits until pref+previews load, surfaces error+Re
     delete sdkApp.stubQueryErrors.projectOrderPref;
   }
 
-  // Ready state: renders active rows only + excluded count note, Save enabled
   const readyHtml = renderToStaticMarkup(
     h(ProjectReorderPanel, {
       open: true,

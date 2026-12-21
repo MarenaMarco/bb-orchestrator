@@ -25,7 +25,7 @@ import type { TargetLike } from "./keys.ts";
 import { monSprite } from "../mons.ts";
 import { useArming } from "./needs-you.tsx";
 import { openInBb } from "./open-proof.ts";
-import { scopeCardItems, scopeReviews, type OwnerAsk, type OwnerItem, type ProjectReview } from "./owner-queue.ts";
+import { needsOwner, scopeCardItems, scopeReviews, type OwnerAsk, type OwnerItem, type ProjectReview } from "./owner-queue.ts";
 import { KIND_TONES, ROLE_TONES, css } from "./palette.ts";
 import { useCoarsePhone } from "./phone.ts";
 import { focusQuietly, useElementWidth, usePaneFits } from "./panes.tsx";
@@ -67,7 +67,7 @@ import {
   type WorkstreamStage,
 } from "./projects-model.ts";
 import type { NeedsFilter } from "./needs-you-groups.ts";
-import { AlsoInMotionSection, DockedSheet, NeedsWordSection, TodaySection, railCss, type DockSheet } from "./projects-rail.tsx";
+import { AlsoInMotionSection, DockedSheet, NeedsWordSection, ScopingSection, TodaySection, railCss, type DockSheet } from "./projects-rail.tsx";
 import { TellLeadDialog, TellLeadTrigger, tellLeadCss } from "./tell-lead.tsx";
 import { OrderHandle } from "./order-handle.tsx";
 import { moveItem } from "./project-reorder-model.ts";
@@ -731,6 +731,7 @@ function ProjectCard({
   }, [expanded]);
   const face = lead ? sidebarFace(lead) : null;
   const color = sectionColor(project.slug, lead?.monType ?? project.monType);
+  const ownerCount = items.filter(needsOwner).length;
   const dotTone = projectMotionDot(project, items, tasks);
   const foldedIds = new Set(workstreams.map((w) => w.itemId).filter((id): id is string => !!id));
   const remainingItems = items.filter((i) => !foldedIds.has(i.id));
@@ -787,7 +788,7 @@ function ProjectCard({
       data-move-row={project.slug}
       data-expanded={expanded ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
-      data-owner-row={items.length > 0 ? project.slug : undefined}
+      data-owner-row={ownerCount > 0 ? project.slug : undefined}
       data-settle={settle.card ? "row" : undefined}
       onClick={onCardClick}
       onKeyDown={onCardKeyDown}
@@ -821,7 +822,7 @@ function ProjectCard({
           <span className="p-threads">{builderLine}</span>
         </div>
         <div className="p-head-pills">
-          {items.length > 0 ? (
+          {ownerCount > 0 ? (
             <Button
               type="button"
               variant="ghost"
@@ -833,10 +834,13 @@ function ProjectCard({
               onClick={() => onToggleNeeds(project.slug)}
             >
               <span>
-                {items.length} {items.length === 1 ? "needs" : "need"} you
+                {ownerCount} {ownerCount === 1 ? "needs" : "need"} you
               </span>
               <ChevronDown className="p-needs-chev size-3.5 shrink-0" data-fold-chevron="down" data-open={expanded && needsFirst ? "true" : "false"} aria-hidden />
             </Button>
+          ) : null}
+          {!expanded && items.length > ownerCount ? (
+            <Button type="button" variant="ghost" size="xs" onClick={() => onToggleNeeds(project.slug)}>Lead to reply</Button>
           ) : null}
           {project.mode === "scoping" ? (
             <StatusBadge status="scoping" className="p-pill" data-project-scoping={project.slug}>
@@ -1181,7 +1185,6 @@ export function DesktopProjects(live: DesktopProjectsProps) {
     if (next === d.pending) return;
     d.pending = next;
     d.moved = true;
-    // Batch drag reflow to one CSS variable write per animation frame with no React re-render or DOM insert.
     if (!d.raf) {
       d.raf = requestAnimationFrame(() => {
         d.raf = 0;
@@ -1250,9 +1253,7 @@ export function DesktopProjects(live: DesktopProjectsProps) {
 
   const busy = gate.lock !== null;
   const cardsBusy = useDeferredValue(busy);
-  // a write's lock and a press redraw this page against the same props (drawn above): the lists and the cards built from
-  // them are kept, so those redraws skip every project card
-  const { itemsByAge, scopeItems, scopeCardIds, scopeTaskNames, scopeOpenedAtByProject, projectItemsByProject, active, offClock } = useMemo(() => {
+  const { itemsByAge, scopeItems, scopeCardIds, scopeTaskNames, scopeOpenedAtByProject, projectItemsByProject, scoping, active, offClock } = useMemo(() => {
     const delegated: OwnerAsk[] = (props.needs?.actions ?? [])
       .filter((a) => a.state === "agent")
       .map((action) => ({ kind: "action", action, project: action.project, at: action.updated, title: action.title, id: action.id }));
@@ -1287,11 +1288,9 @@ export function DesktopProjects(live: DesktopProjectsProps) {
       ...partitionProjects(props.projects, projectItemsByProject),
     };
   }, [props.needs, props.queue, props.reviews, props.projects, props.scope, props.deliverables]);
-  const scopingCount = active.filter((p) => p.mode === "scoping").length;
-  const activeCount = active.length - scopingCount;
   const activeSlugs = useMemo(() => active.map((p) => p.slug), [active]);
   useFlipOrder(cardsListRef, "data-project-item", activeSlugs, { phone });
-  const totalNeeds = liveFiltered.queue.length + liveFiltered.reviews.length + scopeItems.length;
+  const totalNeeds = liveFiltered.queue.length + liveFiltered.reviews.length + scopeItems.filter(needsOwner).length;
   const workstreamsByProject = useMemo(() => {
     const workstreamsByProject = new Map<string, Workstream[]>();
     for (const p of props.projects) {
@@ -1356,9 +1355,9 @@ export function DesktopProjects(live: DesktopProjectsProps) {
     () =>
       pickAmberBadgeIds(
         active
-          .filter((p) => (projectItemsByProject.get(p.slug)?.length ?? 0) > 0)
+          .filter((p) => projectItemsByProject.get(p.slug)?.some(needsOwner))
           .map((p) => {
-            const list = projectItemsByProject.get(p.slug) ?? [];
+            const list = projectItemsByProject.get(p.slug)?.filter(needsOwner) ?? [];
             const newest = list.reduce((m, it) => Math.max(m, it.at), 0);
             return { id: p.slug, status: "needs you", priority: list.length, at: newest };
           }),
@@ -1684,7 +1683,6 @@ export function DesktopProjects(live: DesktopProjectsProps) {
     lastAsk.current = null;
     const back = target === "opener" ? opener.current : null;
     opener.current = null;
-    // the focused element may still be on its way out of the page
     const free = () =>
       document.activeElement === null ||
       document.activeElement === document.body ||
@@ -1705,7 +1703,7 @@ export function DesktopProjects(live: DesktopProjectsProps) {
     attempt();
   });
 
-  const runOffClock = (action: OffClockAction) => {
+  const runProjectAction = (action: Pick<OffClockAction, "kind" | "slug">) => {
     if (action.kind === "resume") {
       const body: z.input<typeof holdBody> = { slug: action.slug, held: false };
       void write(WRITES.hold, body, { kind: "other", where: "projects", after: props.after });
@@ -1724,9 +1722,9 @@ export function DesktopProjects(live: DesktopProjectsProps) {
     }
   };
 
-  const cards = useMemo(
-    () => (
-      <>
+  const { cards, extraCard } = useMemo(
+    () => ({
+      cards: (
         <div ref={cardsListRef} className="p-cards-list">
         {active.map((p, index) => {
           const lead = p.lead ? props.roster?.find((a) => a.threadId === p.lead!.threadId) : undefined;
@@ -1789,7 +1787,8 @@ export function DesktopProjects(live: DesktopProjectsProps) {
           );
         })}
         </div>
-        {!inTwoPane && expandedSlug && !active.some((p) => p.slug === expandedSlug)
+      ),
+      extraCard: !inTwoPane && expandedSlug && !active.some((p) => p.slug === expandedSlug)
           ? (() => {
               const extra = props.projects.find((p) => p.slug === expandedSlug);
               if (!extra) return null;
@@ -1815,7 +1814,7 @@ export function DesktopProjects(live: DesktopProjectsProps) {
                   flowWorkstreamIds={flowWorkstreamIds}
                   amberWorkstreamIds={amberWorkstreamIds}
                   dotLive={isProjectLive(extra, lead)}
-                  pulseNeeds={(projectItemsByProject.get(extra.slug)?.length ?? 0) > 0}
+                  pulseNeeds={projectItemsByProject.get(extra.slug)?.some(needsOwner)}
                   liveStages={liveStagesByProject.get(extra.slug)}
                   liveBarKeys={liveBarKeys}
                   hairlineLive={liveHairlineSlugs.has(extra.slug)}
@@ -1838,9 +1837,8 @@ export function DesktopProjects(live: DesktopProjectsProps) {
                 />
               );
             })()
-          : null}
-      </>
-    ),
+          : null,
+    }),
     [active, activeSlugs, identity.projectNames, inTwoPane, expandedSlug, expandedNeedsFirst, workstreamsByProject, liveWorkstreamIds, flowWorkstreamIds, amberWorkstreamIds, liveProjectDotSlugs, amberNeedsPillSlugs, liveHairlineSlugs, liveBarKeys, liveStagesByProject, projectItemsByProject, scopeOpenedAtByProject, scopeTaskNames, props.roster, props.lanes, props.needs, props.deliverables, props.boardData, props.boardTasksByProject, props.unfiledByProject, props.boardLoading, props.now, props.cos, props.selected, props.after, props.onSelectProject, props.projects, phone, cardsBusy, toggleExpand, toggleNeedsExpand, collapseExpand, openTalk, inspectItem, openInline],
   );
 
@@ -1863,6 +1861,7 @@ export function DesktopProjects(live: DesktopProjectsProps) {
   const needsNode = (
     <NeedsWordSection
       items={itemsByAge}
+      hasScopeRequests={scoping.some(row => row.items.length > 0)}
       needs={props.needs}
       loading={props.needs === undefined}
       leadByProject={leadByProject}
@@ -1892,15 +1891,15 @@ export function DesktopProjects(live: DesktopProjectsProps) {
         <h1>Projects</h1>
         <div className="flex flex-wrap items-center gap-2">
           <span className="p-top-sub">
-            {activeCount} active
-            {scopingCount > 0 ? ` · ${scopingCount} scoping` : ""}
+            {active.length} active
             {` · ${totalNeeds} ${totalNeeds === 1 ? "item needs" : "items need"} you · ${totalLiveWorkstreams} live ${totalLiveWorkstreams === 1 ? "workstream" : "workstreams"}`}
           </span>
           <ProjectReorderButton phone={phone} onClick={() => setReorderOpen(true)} />
         </div>
       </div>
       {cards}
-      <OffClockBar offClock={offClock} roster={props.roster} cos={props.cos} busy={cardsBusy} onAction={runOffClock} onOpenCommand={() => setCmdOpen(true)} />
+      {extraCard}
+      <OffClockBar offClock={offClock} roster={props.roster} cos={props.cos} busy={cardsBusy} onAction={runProjectAction} onOpenCommand={() => setCmdOpen(true)} />
     </div>
   );
 
@@ -1930,12 +1929,14 @@ export function DesktopProjects(live: DesktopProjectsProps) {
         <div className="p-col-main" data-keys-off={(wide && shown !== null) || undefined}>
           <div className={wide ? "orch-pane__scroll p-scroll" : "p-main-flow"}>{mainContent}</div>
         </div>
-        {/* the sheet covers exactly this column in wide mode: out of reach while it is open, so Tab never lands under it */}
         <aside className="p-col-rail" aria-label="Needs you and activity" inert={(wide && shown !== null) || undefined}>
           <div className={wide ? "orch-pane__scroll p-scroll" : "p-rail-flow"}>
             <div className="p-stack-needs">
               <div className="p-rail-pad">
                 {needsNode}
+                {scoping.length > 0 && (
+                  <ScopingSection rows={scoping} now={props.now} busy={busy} after={props.after} onAction={runProjectAction} />
+                )}
                 <TellLeadTrigger onOpen={() => setCmdOpen(true)} />
               </div>
             </div>

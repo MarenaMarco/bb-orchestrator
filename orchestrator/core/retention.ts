@@ -16,7 +16,7 @@ const LIVE = `(SELECT address FROM agents WHERE retired_at IS NULL)`;
 const done = (t: string) => `(${t}.state = 'withdrawn' OR (${t}.state = 'acked' AND COALESCE(json_extract(${t}.json, '$.ack.outcome'), '') <> 'replied'))`;
 
 /** In order: a later statement sees what the earlier ones removed (the alarms go before the mail they point at). Each `?` is the cutoff. */
-function statements(hasInbox: boolean): { table: string; sql: string; setting: keyof Retention }[] {
+function statements(hasInbox: boolean, hasDiscussion: boolean): { table: string; sql: string; setting: keyof Retention }[] {
   return [
     { table: "waits", setting: "retentionDays", sql: `DELETE FROM waits WHERE closed_at IS NOT NULL AND closed_at < ?` },
     // the newest alarm stays: the sampler restores its level from it after a restart
@@ -46,6 +46,7 @@ function statements(hasInbox: boolean): { table: string; sql: string; setting: k
       table: "items",
       setting: "retentionDays",
       sql: `DELETE FROM items WHERE state = 'closed' AND closed_at < ?
+        ${hasDiscussion ? "AND id NOT IN (SELECT m.id FROM scope_messages m JOIN decisions d ON d.id=m.decision_id WHERE d.state='asked')" : ""}
         AND id NOT IN (SELECT owner_ref FROM cos_followups)
         AND id NOT IN (SELECT message FROM cos_followups)
         AND id NOT IN (SELECT item_id FROM external_mail)
@@ -87,10 +88,11 @@ export function prune(db: Db, now: number, r: Retention, dryRun = false): { coun
   let decisions: string[] = [];
   const days = (k: keyof Retention) => (Number.isFinite(r[k]) && r[k] > 0 ? r[k] : 0);
   if (!days("retentionDays") && !days("activityRetentionDays")) return { counts, decisions };
+  const hasDiscussion = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='scope_messages'`).get();
   const hasInbox = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inbox_entries'`).get();
   db.exec("BEGIN IMMEDIATE");
   try {
-    for (const s of statements(hasInbox)) {
+    for (const s of statements(hasInbox, hasDiscussion)) {
       if (!days(s.setting)) continue;
       const args = s.sql.includes("?") ? [now - days(s.setting) * DAY_MS] : [];
       if (s.table === "decisions") {

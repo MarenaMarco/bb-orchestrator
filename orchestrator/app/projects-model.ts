@@ -13,7 +13,7 @@ export {
 } from "../core/workstreams.ts";
 import { KEY_STEP, storage } from "./column-widths.ts";
 import { where, type TargetLike } from "./keys.ts";
-import type { OwnerItem } from "./owner-queue.ts";
+import { scopingDoneFirst, isScopeItem, needsOwner, type OwnerItem, type ScopeItem } from "./owner-queue.ts";
 import type { DockSheet } from "./projects-rail.tsx";
 
 export const WIDE_RAIL_MIN = 860;
@@ -137,7 +137,7 @@ export function stepRailWidth(current: number, key: string, containerWidth = 0):
   return null;
 }
 
-function ago(at: number, now: number): string {
+export function ago(at: number, now: number): string {
   const s = Math.max(0, now - at) / 1000;
   if (s < 60) return "now";
   if (s < 3600) return `${Math.floor(s / 60)}m`;
@@ -186,7 +186,7 @@ export function hasBlocker(project: Project, tasks?: readonly BoardTask[]): bool
 
 export function projectMotionDot(project: Project, items: readonly OwnerItem[], tasks?: readonly BoardTask[]): "bad" | "warn" | "ok" {
   if (hasBlocker(project, tasks)) return "bad";
-  if (items.length > 0) return "warn";
+  if (items.some(needsOwner)) return "warn";
   return "ok";
 }
 
@@ -285,6 +285,7 @@ export function projectCallout(
   now: number,
   tasks?: readonly BoardTask[],
 ): ProjectCallout | null {
+  items = items.filter(needsOwner);
   const dead = (project.direct?.messages ?? []).find((m) => m.state === "dead");
   if (dead) {
     return {
@@ -331,28 +332,63 @@ export function projectStepsFreshness(project: Project, now: number): string | n
   return total > 0 ? `${done}/${total} steps · ${fresh}` : fresh;
 }
 
+type ScopeTask = NonNullable<Project["tasks"]>[number];
+
+export type ScopingRow = {
+  project: Project;
+  task: ScopeTask | null;
+  items: ScopeItem[];
+  state: string;
+  step: string | null;
+  since: number | null;
+};
+
+function scopingRow(project: Project, task: ScopeTask | null, items: readonly OwnerItem[]): ScopingRow {
+  const open = items.filter(isScopeItem).filter((item) =>
+    !task || (item.kind === "card" ? item.card.scopeTask : item.proof.scopeTask) === task.id,
+  ).sort((a, b) => a.at - b.at);
+  const pending = open.filter(needsOwner);
+  const state = pending.length ? "waiting on you"
+    : project.heldAt != null ? "on hold"
+    : !isLeadLive(project.lead) ? "lead not running"
+    : open.length ? "waiting on lead"
+    : project.summary?.leadWorking || project.lead?.status === "active" ? "lead working"
+    : "lead idle";
+  const steps = project.status?.steps ?? [];
+  const current = steps.findIndex((step) => step.state === "current");
+  const step = current < 0 ? null : `Step ${current + 1} of ${steps.length}: ${steps[current]!.title}`;
+  const since = pending[0]?.at ?? open[0]?.at ?? project.summary?.leadIdleSince ?? project.status?.updatedAt ?? project.summary?.last?.at ?? project.createdAt ?? null;
+  return { project, task, items: pending.sort(scopingDoneFirst), state, step, since };
+}
+
 export function partitionProjects(
   projects: readonly Project[],
   itemsByProject: ReadonlyMap<string, readonly OwnerItem[]>,
-): { active: Project[]; offClock: Project[] } {
+) {
+  const scoping: ScopingRow[] = [];
   const active: Project[] = [];
   const offClock: Project[] = [];
   for (const p of projects) {
+    if (p.archivedAt != null) {
+      offClock.push(p);
+      continue;
+    }
     const items = itemsByProject.get(p.slug) ?? [];
-    if (p.archivedAt != null || p.heldAt != null) {
+    if (p.mode === "scoping") {
+      scoping.push(scopingRow(p, null, items));
+      continue;
+    }
+    for (const task of p.tasks ?? []) scoping.push(scopingRow(p, task, items));
+    if (p.heldAt != null) {
       offClock.push(p);
       continue;
     }
     if (!isLeadLive(p.lead)) {
-      if (p.mode === "scoping" && items.length > 0) {
+      if (items.some(i => i.kind === "card" && i.card.discussion)) {
         active.push(p);
       } else {
         offClock.push(p);
       }
-      continue;
-    }
-    if (p.mode === "scoping") {
-      active.push(p);
       continue;
     }
     const hasOpenPr = (p.prs ?? []).some((pr) => pr.state === "open");
@@ -362,7 +398,8 @@ export function partitionProjects(
     }
     active.push(p);
   }
-  return { active, offClock };
+  scoping.sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity));
+  return { scoping, active, offClock };
 }
 
 export function offClockActions(offClock: readonly Project[]): OffClockAction[] {
@@ -398,6 +435,7 @@ export function railAskPolicy(item: OwnerItem): RailAskPolicy {
     return { mode: "sheet", label: "Open" };
   }
   const c = item.card;
+  if (c.discussion) return { mode: "sheet", label: "Open" };
   if (c.merge || c.kind === "plan" || isPlanCard(c)) return { mode: "sheet", label: "Review" };
   if (c.scopingDone || c.options.length === 0) return { mode: "sheet", label: "Reply" };
   const rec = c.options.find((o) => o.recommended) ?? c.options[0]!;
@@ -409,6 +447,7 @@ export function railItemKindLabel(item: OwnerItem): string {
   if (item.kind === "review") return "Proof";
   if (item.kind === "action") return "Action";
   if (item.kind === "interaction") return "Prompt";
+  if (item.card.discussion) return needsOwner(item) ? "Your turn" : "Lead to reply";
   if (item.card.merge) return "Merge";
   if (item.card.scopingDone) return "Scoping done?";
   if (item.card.kind === "plan" || isPlanCard(item.card)) return "Plan";

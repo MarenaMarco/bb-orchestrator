@@ -387,7 +387,6 @@ function Review({ d, refetchAll, compact = false, onDone }: { d: Deliverable; re
             <Btn data-changes={d.id} disabled={busy} onClick={() => setAsking(true)}>
               Request changes
             </Btn>
-            {/* enabled while empty: "Done, nothing more" closes it with no next move */}
             <Btn
               tone="primary"
               data-approve={d.id}
@@ -396,7 +395,7 @@ function Review({ d, refetchAll, compact = false, onDone }: { d: Deliverable; re
               disabled={busy}
               onClick={() => void approve()}
             >
-              {action ? "Send to lead" : "Done, nothing more"}
+              {action ? "Send to lead" : d.scope ? "Approve" : "Done, nothing more"}
             </Btn>
           </div>
           {/* the one muted line, besides the button's title: a phone has no hover. Mounted always; only its words change */}

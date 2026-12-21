@@ -1,3 +1,4 @@
+import { scopeBadge } from "../core/owner-turn.ts";
 import { WRITES, type Deliverables, type DeliverableRows, type NeedsYou, type OwnerAction, type Projects, type Scope } from "../contract.ts";
 
 export type Read = "needs" | "scope" | "projects" | "deliverables";
@@ -193,7 +194,7 @@ export const actions = {
       const group = data.projects.find((p) => p.cards.some((c) => matches(a, c)));
       if (!group) continue;
       const projects = data.projects.map((p) => (p === group ? { ...p, cards: p.cards.filter((c) => !matches(a, c)) } : p));
-      data = { ...data, projects, badge: projects.reduce((n, p) => n + p.cards.length, 0) };
+      data = { ...data, projects, badge: scopeBadge(projects) };
     }
     return data;
   },

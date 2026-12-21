@@ -670,6 +670,56 @@ export const MIGRATIONS: string[] = [
   `CREATE INDEX IF NOT EXISTS spawns_task ON spawns (task)`,
   `ALTER TABLE job_profile_map ADD COLUMN fallbacks_json TEXT`,
   `CREATE INDEX IF NOT EXISTS events_pr_ref_nocase_at ON events (ref COLLATE NOCASE, at DESC, seq DESC) WHERE kind = 'pr'`,
+  `CREATE TABLE hosted_boards (id TEXT PRIMARY KEY, origin TEXT NOT NULL, member TEXT NOT NULL, device TEXT NOT NULL, label TEXT NOT NULL, cache TEXT, synced INTEGER NOT NULL DEFAULT 0);
+   CREATE TABLE hosted_shares (board TEXT NOT NULL, source TEXT NOT NULL, id TEXT NOT NULL, agent TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0, sent TEXT, pending TEXT, queued INTEGER, PRIMARY KEY(board, source))`,
+  `CREATE TABLE hosted_repos (board TEXT NOT NULL, repo TEXT NOT NULL, repoId TEXT NOT NULL, PRIMARY KEY(board, repo), UNIQUE(board, repoId));
+   CREATE TABLE hosted_consent (board TEXT NOT NULL, repoId TEXT NOT NULL, number INTEGER NOT NULL, runId TEXT, PRIMARY KEY(board, repoId, number))`,
+  `DELETE FROM hosted_consent;
+   DELETE FROM hosted_repos;
+   DELETE FROM hosted_shares;
+   DELETE FROM hosted_boards;
+   ALTER TABLE hosted_boards DROP COLUMN device`,
+  `ALTER TABLE hosted_boards ADD COLUMN leaving INTEGER NOT NULL DEFAULT 0`,
+  `CREATE TABLE scope_cycles (
+     id INTEGER PRIMARY KEY, project TEXT NOT NULL, task TEXT, opened_at INTEGER NOT NULL, closed_at INTEGER
+   );
+   CREATE UNIQUE INDEX scope_cycles_active ON scope_cycles(project, IFNULL(task,'')) WHERE closed_at IS NULL;
+   CREATE TABLE scope_cards (
+     decision_id TEXT PRIMARY KEY, cycle INTEGER NOT NULL REFERENCES scope_cycles(id), turn INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE INDEX scope_cards_cycle ON scope_cards(cycle);
+   CREATE TABLE scope_messages (
+     id TEXT PRIMARY KEY, decision_id TEXT NOT NULL REFERENCES scope_cards(decision_id), revision INTEGER NOT NULL,
+     turn INTEGER NOT NULL, section TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
+     reply_to TEXT UNIQUE REFERENCES scope_messages(id), withdrawn_at INTEGER, retry_key TEXT NOT NULL,
+     payload_hash TEXT NOT NULL, result TEXT NOT NULL,
+     UNIQUE(author, retry_key), UNIQUE(decision_id, turn)
+   );
+   CREATE INDEX scope_messages_version ON scope_messages(decision_id, revision)`,
+  `CREATE TABLE items_by_recipient (
+     id TEXT PRIMARY KEY,
+     recipient TEXT NOT NULL,
+     sender TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     ref TEXT,
+     body TEXT NOT NULL,
+     send_key TEXT,
+     needs_ack INTEGER NOT NULL,
+     state TEXT NOT NULL,
+     attempts INTEGER NOT NULL DEFAULT 0,
+     queued_message_id TEXT,
+     created_at INTEGER NOT NULL,
+     delivered_at INTEGER,
+     closed_at INTEGER,
+     outcome TEXT,
+     note TEXT,
+     dead_seq INTEGER,
+     dead_at INTEGER,
+     on_board INTEGER NOT NULL DEFAULT 0,
+     about TEXT,
+     send_body TEXT,
+     UNIQUE (sender, recipient, send_key)
+   )`,
   // The opt-in PR feedback's per-pull-request facts (core/pr-feedback.ts): the last states read, which reviews and
   // approvals were reported, the stall clock and the events held for a complete read, as JSON. One row per PR, keyed by
   // its URL (trimmed and lower case, as prReadings are); nothing here is read by a page.
@@ -679,6 +729,35 @@ export const MIGRATIONS: string[] = [
      updated_at INTEGER NOT NULL
    )`,
 ];
+
+function migrateSendKeys(db: Db): void {
+  const objects = db.prepare(`SELECT sql FROM sqlite_schema WHERE tbl_name='items' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY rowid`).all() as { sql: string }[];
+  const columns = `rowid, id, recipient, sender, kind, ref, body, send_key, needs_ack, state, attempts,
+    queued_message_id, created_at, delivered_at, closed_at, outcome, note, dead_seq, dead_at, on_board, about`;
+  db.exec(`INSERT INTO items_by_recipient (${columns}) SELECT ${columns} FROM items;
+    DROP TABLE items;
+    ALTER TABLE items_by_recipient RENAME TO items`);
+  const decorated = db.prepare(`SELECT id, sender, ref, body FROM items WHERE kind='message' AND send_key IS NOT NULL AND
+    ((sender='cos' AND ref IS NOT NULL AND body LIKE '%The CoS owes the owner an update.%')
+      OR (recipient='cos' AND body LIKE '%Follow up with the owner on i-%'))`).all() as { id: string; sender: string; ref: string | null; body: string }[];
+  const delegation = db.prepare(`SELECT 1 FROM items WHERE sender='cos' AND recipient=? AND ref=?
+    AND (id=? OR (? IS NULL AND note LIKE ?))`);
+  const save = db.prepare("UPDATE items SET send_body=? WHERE id=?");
+  for (const { id, sender, ref, body } of decorated) {
+    const split = body.lastIndexOf("\n\n");
+    if (split < 0) continue;
+    const tail = body.slice(split + 2);
+    if (sender === "cos") {
+      if (tail !== `The CoS owes the owner an update. Return your result with orch_send(to="cos", ref="${id}"), orch_report(ref="${id}"), or an acknowledgment with the result in its note.`) continue;
+    } else {
+      const ownerRef = /^Follow up with the owner on (i-[a-f0-9]+)\./.exec(tail)?.[1];
+      if (!ownerRef || tail !== `Follow up with the owner on ${ownerRef}. Send the outcome with orch_reply_owner(ref="${ownerRef}", text=..., final=true). If more work remains, send a progress update instead.`) continue;
+      if (!delegation.get(sender, ownerRef, ref, ref, `same-turn reply ${id} (no ref):%`)) continue;
+    }
+    save.run(body.slice(0, split), id);
+  }
+  for (const { sql } of objects) db.exec(sql);
+}
 
 /** better-sqlite3 says `open`, node:sqlite `isOpen`; a Db that says neither counts as open. */
 export function isOpen(db: Db): boolean {
@@ -702,6 +781,7 @@ export const SEEDS: ReadonlyMap<number, (db: Db) => void> = new Map([
   [MIGRATIONS.findIndex((m) => m.startsWith("CREATE TABLE tasks (")), (db: Db) => seedTasks(db, Date.now())],
   [MIGRATIONS.findIndex((m) => m.startsWith("CREATE TABLE task_prs (")), (db: Db) => seedTaskPrs(db, Date.now())],
   [MIGRATIONS.findIndex((m) => m.startsWith("CREATE TABLE task_pr_owners (")), (db: Db) => seedPrOwners(db)],
+  [MIGRATIONS.findIndex((m) => m.startsWith("CREATE TABLE items_by_recipient (")), migrateSendKeys],
 ]);
 
 export function migrate(db: Db): void {

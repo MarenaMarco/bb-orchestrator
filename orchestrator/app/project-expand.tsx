@@ -16,14 +16,14 @@ import { FoldSection } from "./fold-section.tsx";
 import { prRows, type PrRow } from "./kit.ts";
 import { age, buildLanes, type Lane } from "./lanes.ts";
 import { openInBb } from "./open-proof.ts";
-import type { OwnerItem } from "./owner-queue.ts";
+import { scopingDoneFirst, isScopeItem, needsOwner, type OwnerItem } from "./owner-queue.ts";
 import { KIND_TONES, css } from "./palette.ts";
 import { shownRevLabel, shownRevision } from "./past.ts";
 import { isLeadLive, isPlanCard, isProjectRunning, itemRecommendation } from "./projects-model.ts";
 import { clampProgressRatio, pickAmberBadgeIds, pickLiveHairlineKeys, progressMotionCss, pulseForState, settleMotionCss, settledKind, useSettleIds } from "./motion.ts";
 import { compareUrgency } from "./needs-you-groups.ts";
 import { useArming } from "./needs-you.tsx";
-import { RailAskRow } from "./projects-rail.tsx";
+import { RailAskRow, ScopeCard } from "./projects-rail.tsx";
 import { panel } from "./refs.ts";
 import { gate } from "./store.ts";
 import { StatusBadge, statusBadgeCss, statusForDeliverableState, statusForPrChip } from "./status-badge.tsx";
@@ -651,6 +651,7 @@ export interface ProjectExpandProps {
 // Own arming root isolated to the asks list so arming ticks and sibling folds never re-render ProjectExpandBody.
 const InlineAsks = memo(function InlineAsks({
   items,
+  leadLive,
   scopeTaskNames,
   amberIds,
   now,
@@ -659,6 +660,7 @@ const InlineAsks = memo(function InlineAsks({
   onInspect,
 }: {
   items: readonly OwnerItem[];
+  leadLive: boolean;
   scopeTaskNames?: ReadonlyMap<string, string>;
   amberIds?: ReadonlySet<string>;
   now: number;
@@ -671,7 +673,15 @@ const InlineAsks = memo(function InlineAsks({
   return (
     <div ref={asksRef} className="pe-asks" data-arm-root="">
       {items.map((item) => {
-        const taskName = item.kind === "card" && item.card.scopeTask ? (scopeTaskNames?.get(item.card.scopeTask) ?? item.card.scopeTask) : null;
+        if (isScopeItem(item)) {
+          const task = item.kind === "card" ? item.card.scopeTask : item.proof.scopeTask;
+          return (
+            <div key={item.id} data-expand-need={item.id} className="flex min-w-0 flex-col gap-1 py-1">
+              {task ? <StatusBadge status="scoping" className="self-start">{scopeTaskNames?.get(task) ?? task}</StatusBadge> : null}
+              <ScopeCard item={item} arming={arming} leadLive={leadLive} after={after} />
+            </div>
+          );
+        }
         return (
           <div key={item.id} data-expand-need={item.id}>
             <RailAskRow
@@ -684,7 +694,6 @@ const InlineAsks = memo(function InlineAsks({
               showProject={false}
               statusBadges
               pulseAmber={amberIds?.has(`need:${item.id}`) ?? false}
-              scopeTaskName={taskName}
             />
           </div>
         );
@@ -693,7 +702,6 @@ const InlineAsks = memo(function InlineAsks({
   );
 });
 
-/** Compact, opinionated inline expanded card body: Now -> Needs -> Thread Flow -> Waits -> PRs -> Deliverable -> Talk. */
 export const ProjectExpandBody = memo(function ProjectExpandBody({
   project,
   items,
@@ -798,7 +806,6 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
     [project, projectLanes, histQuery.data, deliverables, boardData?.watchers, boardTasks, workstreams, now, cos],
   );
 
-  // 1. Now: one line on what the lead is doing now, with its step
   const st = project.status;
   const plan = st ? (project.plan ?? planOf(st, () => null)) : null;
   const stepHeadline = plan?.current
@@ -825,7 +832,6 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
   );
   const nowAge = st ? `${age(st.updatedAt, now)} ago` : null;
 
-  // 2. Needs you
   const blockers = blockersOf(project);
   const openOwnerItem = (item: OwnerItem) => {
     if (onInspectItem) return onInspectItem(item.id);
@@ -833,11 +839,9 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
     else if (item.kind === "interaction") nav.toThread(item.prompt.threadId);
   };
 
-  // 4. Waits (live + folded stale under 24h / 7d rule)
   const waits = project.summary?.waits ?? [];
   const staleWaits = project.summary?.staleWaits ?? [];
 
-  // 5. Open PRs + handed off + latest merged
   const { rows: openPrs } = useMemo(() => prRows(project, [...projectLanes]), [project, projectLanes]);
   const liveCiPrUrls = useMemo(
     () =>
@@ -880,7 +884,8 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
 
   const canTalk = isLeadLive(project.lead);
   const busy = gate.lock !== null;
-  const rankedItems = useMemo(() => [...items].sort((a, b) => compareUrgency(a, b, now)), [items, now]);
+  const discussions = items.filter(i => !needsOwner(i));
+  const rankedItems = useMemo(() => items.filter(needsOwner).sort((a, b) => scopingDoneFirst(a, b) || compareUrgency(a, b, now)), [items, now]);
   const amberExpandIds = useMemo(() => {
     const cands: Array<{ id: string; status: string; priority: number; at: number }> = [];
     for (const item of rankedItems) {
@@ -902,7 +907,7 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
   }, [rankedItems, blockers, openPrs, projectDeliverables, phone]);
   const inspectById = (id: string) => {
     if (onInspectItem) return onInspectItem(id);
-    const found = rankedItems.find((x) => x.id === id);
+    const found = items.find((x) => x.id === id);
     if (found) openOwnerItem(found);
   };
 
@@ -932,7 +937,7 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
           inlineAsks ? (
             <div className="flex min-w-0 flex-col gap-1.5">
               {rankedItems.length > 0 ? (
-                <InlineAsks items={rankedItems} scopeTaskNames={scopeTaskNames} amberIds={amberExpandIds} now={now} busy={busy} after={after ?? (() => {})} onInspect={inspectById} />
+                <InlineAsks leadLive={canTalk} items={rankedItems} scopeTaskNames={scopeTaskNames} amberIds={amberExpandIds} now={now} busy={busy} after={after ?? (() => {})} onInspect={inspectById} />
               ) : null}
               {blockers.map((b, i) => (
                 <div key={`blk-${i}`} className="pe-callout pe-blocker-row" data-expand-blocker={i} data-tone="bad">
@@ -1016,6 +1021,11 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
         {projectExpandCss}
       </style>
 
+      {discussions.length > 0 ? (
+        <section className="pe-sec" aria-label="Scope discussion">
+          <InlineAsks leadLive={canTalk} items={discussions} scopeTaskNames={scopeTaskNames} amberIds={amberExpandIds} now={now} busy={busy} after={after ?? (() => {})} onInspect={inspectById} />
+        </section>
+      ) : null}
       {needsFirst ? needsSection : null}
 
       <section

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { Engine } from "../core/engine.ts";
-import { MIGRATIONS, migrate } from "../core/db.ts";
+import { MIGRATIONS, SEEDS, migrate } from "../core/db.ts";
 
 const ports = { now: () => 1_000_000, deliver: async () => ({ delivery: "sent" as const }), mirror: () => {}, changed: () => {}, log: () => {} };
 
@@ -12,6 +12,7 @@ function dbAt(n: number) {
   db.exec(`CREATE TABLE _migrations (id INTEGER PRIMARY KEY)`);
   MIGRATIONS.slice(0, n).forEach((sql, i) => {
     db.exec(sql);
+    SEEDS.get(i)?.(db);
     db.prepare(`INSERT INTO _migrations (id) VALUES (?)`).run(i);
   });
   return db;
@@ -22,6 +23,56 @@ const tables = (db: DatabaseSync) => (db.prepare(`SELECT name FROM sqlite_master
 const versions = (db: DatabaseSync) => (db.prepare(`SELECT id FROM _migrations ORDER BY id`).all() as { id: number }[]).map((r) => r.id);
 
 const ALL = [...Array(MIGRATIONS.length).keys()];
+
+test("dbAt includes the send key table swap in a migrated database", () => {
+  const db = dbAt(MIGRATIONS.length);
+  assert.ok(columns(db, "items").includes("send_body"));
+  assert.ok(!tables(db).includes("items_by_recipient"));
+});
+
+test("migrating existing mail preserves rows and schema and scopes send keys to recipients", () => {
+  const db = dbAt(MIGRATIONS.findIndex((m) => m.startsWith("CREATE TABLE items_by_recipient (")));
+  db.exec(`CREATE TRIGGER check_body BEFORE INSERT ON items WHEN NEW.body = '' BEGIN SELECT RAISE(ABORT, 'empty'); END;
+    INSERT INTO items (rowid, id, sender, recipient, kind, body, send_key, needs_ack, state, created_at, about, dead_seq, dead_at, on_board)
+    VALUES (3, 'i-a', 'cos', 'lead:a', 'message', 'Start', 'launch', 1, 'dead', 1, 'msg:i-a', 5, 6, 1),
+           (9, 'i-b', 'cos', 'lead:b', 'message', 'Hold', 'wait', 0, 'pending', 2, NULL, NULL, NULL, 0)`);
+  const original = columns(db, "items").join(", ");
+  const rows = () => db.prepare(`SELECT rowid, ${original} FROM items ORDER BY rowid`).all();
+  const schema = () => db.prepare("SELECT name, sql FROM sqlite_schema WHERE tbl_name='items' AND type IN ('index','trigger') ORDER BY name").all();
+  const before = rows();
+  const objects = schema();
+  const send = () => db.exec(`INSERT INTO items (id, sender, recipient, kind, body, send_key, needs_ack, state, created_at)
+    VALUES ('i-c', 'cos', 'lead:b', 'message', 'Start', 'launch', 1, 'pending', 3)`);
+  assert.throws(send, /UNIQUE constraint failed/);
+  migrate(db);
+  assert.deepEqual(rows(), before);
+  assert.deepEqual(schema(), objects);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  send();
+  assert.throws(() => db.exec("UPDATE items SET recipient='lead:a' WHERE id='i-c'"), /UNIQUE constraint failed/);
+  migrate(db);
+  assert.equal(rows().length, 3);
+});
+
+test("legacy follow-up instructions are excluded from retries only for a linked reply", () => {
+  const db = dbAt(MIGRATIONS.findIndex((m) => m.startsWith("CREATE TABLE items_by_recipient (")));
+  const result = 'Done\n\nFollow up with the owner on i-abc. Send the outcome with orch_reply_owner(ref="i-abc", text=..., final=true). If more work remains, send a progress update instead.';
+  const insert = db.prepare(`INSERT INTO items (id, sender, recipient, kind, body, send_key, ref, needs_ack, state, created_at)
+    VALUES (?, ?, ?, 'message', ?, ?, ?, 1, 'pending', 1)`);
+  insert.run("i-task", "cos", "lead:demo", "Check", "check", "i-abc");
+  insert.run("i-result", "lead:demo", "cos", result, "result", "i-task");
+  insert.run("i-chase", "cos", "lead:demo", "Check again", "chase", "i-abc");
+  db.exec("UPDATE items SET note='same-turn reply i-implicit (no ref): Done' WHERE id='i-chase'");
+  insert.run("i-implicit", "lead:demo", "cos", result, "implicit", null);
+  insert.run("i-quote", "lead:demo", "cos", result, "quote", null);
+  const e = new Engine(db, ports);
+  e.register("T-cos", "cos", null);
+  const lead = e.register("T-lead", "lead", "demo");
+  assert.equal(e.send(lead, "cos", "Done", "result", "i-task").id, "i-result");
+  assert.equal(e.send(lead, "cos", "Done", "implicit").id, "i-implicit");
+  assert.equal(e.send(lead, "cos", result, "quote").id, "i-quote");
+  assert.throws(() => e.send(lead, "cos", "Done", "quote"), { kind: "bad_state" });
+});
 
 test("a legacy resolve for a reused worker ID never authorizes closure after upgrading", () => {
   const n = MIGRATIONS.findIndex((m) => m.includes("ADD COLUMN retirement_kind"));

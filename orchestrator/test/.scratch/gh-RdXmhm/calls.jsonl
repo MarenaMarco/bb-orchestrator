@@ -1,0 +1,1 @@
+{"args":["pr","view","https://github.com/other-org/gadgets/pull/42","--json","url,number,state,isDraft,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus,headRefOid,commits,changedFiles,additions,deletions,baseRefName"],"prompt":"1"}

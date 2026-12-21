@@ -121,7 +121,7 @@ test("projectCallout returns at most one callout with blocker priority over asks
   assert.equal(projectCallout(makeProject(), [], NOW), null);
 });
 
-test("partitionProjects and offClockActions keep scoping projects in active and classify off-the-clock projects", () => {
+test("partitionProjects and offClockActions separate scoping, active and off-the-clock projects", () => {
   const active = makeProject({ slug: "fjord-mobile" });
   const scoping = makeProject({ slug: "harbor-docs", mode: "scoping" });
   const held = makeProject({ slug: "held-app", heldAt: NOW - 1000 });
@@ -129,7 +129,8 @@ test("partitionProjects and offClockActions keep scoping projects in active and 
   const archived = makeProject({ slug: "old-app", archivedAt: NOW - 5000, lead: null });
 
   const parts = partitionProjects([active, scoping, held, noLead, archived], new Map());
-  assert.deepEqual(parts.active.map((p) => p.slug), ["fjord-mobile", "harbor-docs"]);
+  assert.deepEqual(parts.active.map((p) => p.slug), ["fjord-mobile"]);
+  assert.deepEqual(parts.scoping.map((r) => r.project.slug), ["harbor-docs"]);
   assert.deepEqual(parts.offClock.map((p) => p.slug), ["held-app", "stopped-app", "old-app"]);
 
   const actions = offClockActions(parts.offClock);
@@ -421,9 +422,10 @@ test("desktop right rail lists every Needs-you kind with recommendations, arming
   assert.match(html, /data-open-sheet="d-m"/, "merge card opens sheet first");
   assert.match(html, /data-open-sheet="d-p"/, "plan card opens sheet first");
   assert.match(html, /data-rail-motion=""/);
-  assert.doesNotMatch(html, /data-motion-item="harbor-docs"/, "scoping projects render as project cards, not in Also in motion");
-  assert.match(html, /data-project-item="harbor-docs"/, "scoping project renders as a normal project card");
-  assert.match(html, /data-project-scoping="harbor-docs"/, "scoping project carries the Scoping badge");
+  assert.doesNotMatch(html, /data-motion-item="harbor-docs"/, "scoping projects stay out of Also in motion");
+  assert.doesNotMatch(html, /data-project-item="harbor-docs"/);
+  assert.match(html, /data-scope-row="harbor-docs"/);
+  assert.match(html, /lead idle/);
   assert.match(html, /data-rail-today=""/);
 
   const simpleNeeds = { ...needs, cards: [needs.cards[0]!], interactions: [], actions: [] };

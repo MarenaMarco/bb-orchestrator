@@ -1,3 +1,5 @@
+import type { ScopeDelta, ScopeDiscuss, ScopeDiscussion, ScopeRespond, WithdrawAndChoose } from "../contract.ts";
+import { discussionFor, endCycle, enroll, openCycle, pendingScope, ScopeConflict } from "./scope-discussion.ts";
 import { agentOwnerAction, answerOwnerRecheck, changeOwnerAction, sweepOwnerActions } from "./owner-actions.ts";
 import { cosLine, feedPage, feedThread, ownerMailPrint, type CosLineEntry, type FeedFilter, type FeedMsg, type FeedPage, type FeedPrompt, type FeedSource, type FeedThread } from "./feed.ts";
 import { BUSY_STATUSES } from "./attach-state.ts";
@@ -37,7 +39,7 @@ import { headWords, prKey, SIZE_READ_MS, SIZE_READS_AT_ONCE, sizeOf, unreadStamp
 import type { WaitView } from "./watchers.ts";
 import { canMarkOwnerBlocker, decodeStatus, type LeadStatus, normalizeStatus, sameWait, type StatusParams, STATUS_STALE_MS, statusLine } from "./status.ts";
 import { addressTask, assignTasks, linkCardPrs, linkDeliverablePrs, linkPr, prKey as prUrlKey, resolveTaskRef, taskRow, TaskError, waitTask, type TaskRow as WorkTaskRow } from "./tasks.ts";
-import { type Gathered, gatherForTick, prHolderProject, prStateKey, prStates, type PrState, readBoard, settleColumns, shippedLog } from "./work-board.ts";
+import { type Gathered, gatherForTick, prHolderProject, prStateKey, prStates, type PrState, readBoard, setBoardTurnReader, settleColumns, shippedLog } from "./work-board.ts";
 import { FEEDBACK_SOURCE, parseRecord as parseFeedbackRecord, type FbNotice, type FbRecord, type FeedbackTarget } from "./pr-feedback.ts";
 import { COLUMN_LABEL, type BoardColumn, type OwnerActionWrite, type WorkBoard } from "../contract.ts";
 import { confirmDrop, fileItem, type FileKind, markStaleFlagged, mergeTask, restoreTask, staleNotice, staleTasks, type StaleTask, type TidyAction, tidyList, TidyRefusal } from "./board-tidy.ts";
@@ -156,6 +158,7 @@ import {
 } from "./project-order.ts";
 
 export interface Settings {
+  scopeDiscussion: boolean;
   ownerActionRecheckMs?: number;
   ownerActionStaleMs?: number;
   escalateMs: number; // an untriaged decision goes to the owner after this
@@ -174,7 +177,7 @@ export interface Settings {
   // none is set. Picks follow a loaded pack whatever the pokemon setting; what shows needs pokemon on too.
   personas?: PersonaPack | { error: string } | null;
 }
-export const DEFAULT_SETTINGS: Settings = { escalateMs: 5 * 60_000, timeoutPlanRule: "", resendMs: 10 * 60_000, owner: "", pokemon: false, batchInbox: true, inboxDebounceMs: 2000, inboxGapMs: 120_000, inboxSteerAfterMs: 180_000, personas: null };
+export const DEFAULT_SETTINGS: Settings = { scopeDiscussion: false, escalateMs: 5 * 60_000, timeoutPlanRule: "", resendMs: 10 * 60_000, owner: "", pokemon: false, batchInbox: true, inboxDebounceMs: 2000, inboxGapMs: 120_000, inboxSteerAfterMs: 180_000, personas: null };
 // Hard ceiling grace past escalateMs so a dead or stopped CoS still escalates cards to the owner.
 export const TRIAGE_CEILING_GRACE_MS = 15 * 60_000;
 const packOf = (x: Settings["personas"]): PersonaPack | null => (x && !("error" in x) ? x : null);
@@ -254,6 +257,8 @@ function decisionId(now: number): string {
   return `d-${t}-${hex(3)}`;
 }
 
+type NewItem = { recipient: string; sender: string; kind: ItemKind; ref?: string | null; body: string; key?: string | null; needsAck: boolean; about?: string | null; policy?: MailPolicy };
+
 interface ItemRow {
   id: string;
   recipient: string;
@@ -262,6 +267,7 @@ interface ItemRow {
   ref: string | null;
   body: string;
   send_key: string | null;
+  send_body: string | null;
   needs_ack: number;
   state: string;
   attempts: number;
@@ -857,6 +863,7 @@ export class Engine {
     this._settings = { ...DEFAULT_SETTINGS, ...settings };
     this.usePackLines(this.pack?.lines ?? null);
     migrate(db);
+    setBoardTurnReader(db, this);
     this.batch = new BatchInbox(
       db,
       () => this.now(),
@@ -1257,6 +1264,8 @@ export class Engine {
         this.ensureProject(proj!, null);
         this.passOwnerMessages(address);
         if (this.project(proj!)?.archivedAt) {
+          if (this.settings.scopeDiscussion && this.settings.batchInbox)
+            for (const { id } of pendingScope(this.db, proj!)) this.batch.reroute(id, address);
           this.db.prepare(`UPDATE projects SET archived_at = NULL WHERE slug = ?`).run(proj);
           this.boardAdd("notice", startedBy ?? "person", proj, `${proj} brought back`, `${address} started.`, threadId);
         }
@@ -1639,12 +1648,17 @@ export class Engine {
     return r ? toItem(r) : null;
   }
 
-  /** Write an item. With a key, writing it again returns the first one (a safe resend). `about: OWN_POST` keys it to itself. */
-  private put(p: { recipient: string; sender: string; kind: ItemKind; ref?: string | null; body: string; key?: string | null; needsAck: boolean; about?: string | null; policy?: MailPolicy }): Item {
-    if (p.key) {
-      const r = this.db.prepare(`SELECT * FROM items WHERE sender = ? AND send_key = ?`).get(p.sender, p.key) as ItemRow | undefined;
-      if (r) return toItem(r);
-    }
+  private keyedItem(sender: string, recipient: string, key?: string | null): ItemRow | undefined {
+    if (key == null) return;
+    return this.db.prepare(`SELECT * FROM items WHERE sender = ? AND recipient = ? AND send_key = ?`).get(sender, recipient, key) as ItemRow | undefined;
+  }
+
+  private put(p: NewItem): Item {
+    const prior = this.keyedItem(p.sender, p.recipient, p.key);
+    return prior ? toItem(prior) : this.insertItem(p);
+  }
+
+  private insertItem(p: NewItem): Item {
     const id = `i-${hex(6)}`;
     this.db
       .prepare(
@@ -1684,16 +1698,23 @@ export class Engine {
     return it.body;
   }
 
-  /**
-   * The owner's direct message as its lead reads it. It states its own rules, because a running lead keeps the role
-   * text it started with: how to answer, the 48 h conflict rule, and that it approves nothing.
-   */
+  private scopeMail(it: Item) {
+    if (!this.settings.scopeDiscussion || !it.about?.startsWith("decision:")) return;
+    return this.db.prepare(`SELECT m.decision_id,m.withdrawn_at,r.text,r.at FROM scope_messages m
+      LEFT JOIN scope_messages r ON r.reply_to=m.id WHERE m.id=?`).get(it.id) as
+      { decision_id: string; withdrawn_at: number | null; text: string | null; at: number | null } | undefined;
+  }
+
   private renderDirect(it: Item, again: boolean): string {
     const o = this.owner;
     const re = this.reLine(it.about);
+    const tracked = this.scopeMail(it);
     const head = `[orchestrator] direct message ${it.id} from ${o.Name} (the owner, ${re ? `re ${re}` : "from the Projects tab"})${it.ref ? `, a follow-up of ${it.ref}` : ""}${again ? " (again)" : ""}:`;
+    if (tracked && (tracked.withdrawn_at !== null || tracked.text))
+      return `${head} ${it.body} (Already ${tracked.text ? "answered" : "withdrawn"}. No reply needed.)`;
     return [
       `${head} ${it.body}`,
+      tracked ? `(Reply with orch_scope_respond(decisionId="${tracked.decision_id}", replyTo="${it.id}", text, retryKey). An ack leaves the question open.` :
       `(How to answer: orch_ack(id=${it.id}, outcome, note). The note is what ${o.name} reads on the Projects row, and the CoS gets a copy. An ack means taken, not finished: say in the note what you will do, and ack at once even for long work. Don't message ${o.name} any other way.`,
       `Conflicts: for 48 h this word wins on its point over a CoS instruction, earlier or later; only ${o.name}'s own later word (another direct message, or a card ${o.name} answers) changes it. If the CoS says ${o.name} changed their mind, file one card with both instructions as options. Say in your note what you set aside, and tell the CoS. orch_inbox lists the direct messages still in force.`,
       `Gates: this is not an approval. A merge, a production change or a public push still needs its own card even if this says to do it: file the card and cite ${it.id}. An ack bound to a PR (pr, when) is refused for it. It is not a plan approval or a standing rule.)`,
@@ -1942,7 +1963,7 @@ export class Engine {
       const card = episode ? this.decision(this.stuckCardId(episode) ?? "") : null;
       const others = this.db.prepare(`SELECT json FROM decisions WHERE asker = 'orchestrator' AND state IN ('open','asked') AND json_extract(json, '$.request_key') LIKE ? AND id IS NOT ?`).all(`${STUCK_KEY}%`, card?.id ?? null) as { json: string }[];
       for (const { json } of others) this.mootOne(JSON.parse(json) as Decision, "superseded: one stuck-inbox card per episode", "orchestrator");
-      const notices = () => (this.db.prepare(`SELECT e.seq FROM inbox_entries e JOIN items i ON i.id = e.item_id WHERE i.sender = 'orchestrator' AND i.send_key LIKE ?`).all(`${STUCK_KEY}%`) as { seq: number }[]).map((r) => r.seq);
+      const notices = () => (this.db.prepare(`SELECT e.seq FROM inbox_entries e JOIN items i ON i.id = e.item_id WHERE i.sender = 'orchestrator' AND i.recipient = 'cos' AND i.send_key LIKE ?`).all(`${STUCK_KEY}%`) as { seq: number }[]).map((r) => r.seq);
       const own = new Set(notices());
       this.stuckNotice(triage ? [...stuck.keys()].filter((address) => address !== "cos").sort() : [], triage);
       for (const seq of notices()) own.add(seq);
@@ -1953,7 +1974,7 @@ export class Engine {
 
   private stopStuckAlarm(): void {
     tx(this.db, () => {
-      const notice = this.db.prepare(`SELECT id, state FROM items WHERE sender = 'orchestrator' AND send_key = ?`).get(`${STUCK_KEY}${this.cursor(STUCK_NOTICE) ?? 0}`) as { id: string; state: string } | undefined;
+      const notice = this.db.prepare(`SELECT id, state FROM items WHERE sender = 'orchestrator' AND recipient = 'cos' AND send_key = ?`).get(`${STUCK_KEY}${this.cursor(STUCK_NOTICE) ?? 0}`) as { id: string; state: string } | undefined;
       if (notice) {
         this.batch.dropped(notice.id);
         if (notice.state !== "closed") this.closeItems(`id = ?`, [notice.id], null, "batch delivery is off");
@@ -1976,7 +1997,7 @@ export class Engine {
 
   private closeLegacyStuckNotices(): void {
     tx(this.db, () => {
-      const legacy = this.db.prepare(`SELECT id, state FROM items WHERE sender = 'orchestrator' AND send_key LIKE ?`).all(`${STUCK_KEY}%:%`) as { id: string; state: string }[];
+      const legacy = this.db.prepare(`SELECT id, state FROM items WHERE sender = 'orchestrator' AND recipient = 'cos' AND send_key LIKE ?`).all(`${STUCK_KEY}%:%`) as { id: string; state: string }[];
       for (const { id, state } of legacy) {
         this.batch.dropped(id);
         if (state !== "closed") this.closeItems(`id = ?`, [id], null, "replaced by one stuck-inbox notice per episode");
@@ -1999,7 +2020,7 @@ export class Engine {
 
   private stuckNotice(listed: string[], triage: Agent | null): void {
     const start = this.cursor(STUCK_NOTICE) ?? 0;
-    const current = start ? (this.db.prepare(`SELECT * FROM items WHERE sender = 'orchestrator' AND send_key = ?`).get(`${STUCK_KEY}${start}`) as ItemRow | undefined) : undefined;
+    const current = start ? (this.db.prepare(`SELECT * FROM items WHERE sender = 'orchestrator' AND recipient = 'cos' AND send_key = ?`).get(`${STUCK_KEY}${start}`) as ItemRow | undefined) : undefined;
     if (!listed.length) {
       if (current) {
         this.setCursor(STUCK_EMPTIED, 1);
@@ -2013,7 +2034,7 @@ export class Engine {
     const body = this.stuckNoticeText(listed);
     if (!current) {
       let next = this.now();
-      while (this.db.prepare(`SELECT 1 FROM items WHERE sender = 'orchestrator' AND send_key = ?`).get(`${STUCK_KEY}${next}`)) next++;
+      while (this.db.prepare(`SELECT 1 FROM items WHERE sender = 'orchestrator' AND recipient = 'cos' AND send_key = ?`).get(`${STUCK_KEY}${next}`)) next++;
       this.setCursor(STUCK_NOTICE, next);
       const it = this.put({ recipient: "cos", sender: "orchestrator", kind: "notice", body, key: `${STUCK_KEY}${next}`, needsAck: false });
       this.batch.policy(it.id, { severity: "ACTION" });
@@ -2205,7 +2226,7 @@ export class Engine {
       if (it.kind === "owner.message") throw new EngineError("forbidden", `${itemId} is ${this.owner.name}'s direct message to ${it.recipient}: it can't be re-routed. Resend it, or escalate it to ${this.owner.name}'s board`);
       const why = note?.trim() ? `: ${note.trim().slice(0, 300)}` : "";
       this.db
-        .prepare(`UPDATE items SET recipient = ?, body = ?, state = 'pending', attempts = 0, queued_message_id = NULL, delivered_at = NULL, on_board = 0, note = ? WHERE id = ?`)
+        .prepare(`UPDATE items SET recipient = ?, body = ?, send_key = NULL, send_body = NULL, state = 'pending', attempts = 0, queued_message_id = NULL, delivered_at = NULL, on_board = 0, note = ? WHERE id = ?`)
         .run(to, `(re-routed by the CoS from ${it.recipient}${why}) ${it.body}`, `re-routed from ${it.recipient} by ${by.address}`, itemId);
       this.db.prepare("DELETE FROM cos_followups WHERE lead=? AND message<>? AND owner_ref=(SELECT owner_ref FROM cos_followups WHERE message=?)").run(to, itemId, itemId);
       this.db.prepare("UPDATE cos_followups SET lead=?, remind_at=? WHERE message=?").run(to, this.now() + WAIT_NUDGE_MS, itemId);
@@ -2366,17 +2387,21 @@ export class Engine {
     if (body.length > 4000) throw new EngineError("invalid", "a message is at most 4000 characters");
     return tx(this.db, () => {
       const { copies, retired } = this.route(from, to);
-      const retry = key ? this.db.prepare(`SELECT 1 FROM items WHERE sender = ? AND send_key = ?`).get(from.address, key) : null;
+      const retry = this.keyedItem(from.address, to, key);
+      if (retry) {
+        if (retry.kind !== "message" || retry.ref !== ref || (retry.send_body ?? retry.body) !== body)
+          throw new EngineError("bad_state", `key already used for a different message to ${to}`);
+        return toItem(retry);
+      }
       const isRelay = Boolean(ref?.startsWith("d-"));
       const explicitSeverity = policy.severity !== undefined;
       const defaultTier = this.settings.batchInbox ? this.batch.wakeRules().tiers.message_default : "high";
       const effectiveSeverity = policy.severity ?? (policy.needsReply || policy.dueAt != null || isRelay || defaultTier === "high" ? "ACTION" : "INFO");
       const needsAck = !this.settings.batchInbox || effectiveSeverity === "ACTION" || policy.needsReply === true || policy.dueAt != null || isRelay;
       const effectivePolicy: MailPolicy = { ...policy, severity: effectiveSeverity, explicitSeverity };
-      const it = this.put({ recipient: to, sender: from.address, kind: "message", ref, body, key, needsAck, policy: effectivePolicy });
-      if (!retry && this.settings.batchInbox) this.batch.policy(it.id, effectivePolicy);
+      const it = this.insertItem({ recipient: to, sender: from.address, kind: "message", ref, body, key, needsAck, policy: effectivePolicy });
+      if (this.settings.batchInbox) this.batch.policy(it.id, effectivePolicy);
       if (retired) {
-        if (retry) return it;
         if (retired.retirement_kind === "cleared") this.dead(it, clearedReason(to));
         else {
           this.closeRetiredMail(retired.thread_id, it.id);
@@ -2384,25 +2409,23 @@ export class Engine {
         }
         return this.item(it.id)!;
       }
-      if (!retry && from.role === "cos" && to.startsWith("lead:") && ref && this.item(ref)?.kind === "owner.cos") {
+      if (from.role === "cos" && to.startsWith("lead:") && ref && this.item(ref)?.kind === "owner.cos") {
         const prior = this.db.prepare("SELECT message FROM cos_followups WHERE owner_ref=? AND lead=?").get(ref, to) as { message: string } | undefined;
         if (prior) this.db.prepare("UPDATE cos_followups SET message=?, result=NULL, remind_at=? WHERE message=?").run(it.id, this.now() + WAIT_NUDGE_MS, prior.message);
         else this.db.prepare("INSERT INTO cos_followups (message, owner_ref, lead, remind_at) VALUES (?,?,?,?)").run(it.id, ref, to, this.now() + WAIT_NUDGE_MS);
         if (this.settings.batchInbox) this.batch.policy(it.id, { ...policy, severity: "ACTION", needsReply: true });
         const instructions = `The CoS owes the owner an update. Return your result with orch_send(to="cos", ref="${it.id}"), orch_report(ref="${it.id}"), or an acknowledgment with the result in its note.`;
-        this.db.prepare("UPDATE items SET body=? WHERE id=?").run(`${body}\n\n${instructions}`, it.id);
+        this.db.prepare("UPDATE items SET send_body=body, body=? WHERE id=?").run(`${body}\n\n${instructions}`, it.id);
       }
-      if (!retry) {
-        const replied = this.replyCloses(from, to, ref, it);
-        const replyTo = ref ?? replied?.id;
-        if (to === "cos" && replyTo) this.receiveFollowup(from, replyTo, body, it);
-      }
+      const replied = this.replyCloses(from, to, ref, it);
+      const replyTo = ref ?? replied?.id;
+      if (to === "cos" && replyTo) this.receiveFollowup(from, replyTo, body, it);
 
       const d = ref?.startsWith("d-") ? this.decision(ref) : null;
       if (d && this.relaySettles(d, from.address, to)) this.settleByRelay(d, it, this.now());
       for (const c of copies) {
         if (!this.agentByAddress(c)) continue;
-        this.put({ recipient: c, sender: from.address, kind: "copy", ref: it.id, body: `(copy of ${it.id} to ${to}) ${body}`, key: key ? `copy:${c}:${key}` : `copy:${c}:${it.id}`, needsAck: false });
+        this.put({ recipient: c, sender: from.address, kind: "copy", ref: it.id, body: `(copy of ${it.id} to ${to}) ${body}`, needsAck: false });
       }
       this.ports.changed();
       return this.item(it.id)!;
@@ -2533,7 +2556,7 @@ export class Engine {
     this.db.prepare("UPDATE cos_followups SET result=?, remind_at=? WHERE message=?").run(result, this.now() + WAIT_NUDGE_MS, row.message);
     const instruction = `Follow up with the owner on ${row.owner_ref}. Send the outcome with orch_reply_owner(ref="${row.owner_ref}", text=..., final=true). If more work remains, send a progress update instead.`;
     const notice = mail ?? this.put({ recipient: "cos", sender: by.address, kind: "notice", ref, body: `${result}\n\n${instruction}`, needsAck: false });
-    if (mail) this.db.prepare("UPDATE items SET body=? WHERE id=?").run(`${mail.body}\n\n${instruction}`, mail.id);
+    if (mail) this.db.prepare("UPDATE items SET send_body=body, body=? WHERE id=?").run(`${mail.body}\n\n${instruction}`, mail.id);
     if (this.settings.batchInbox) this.batch.policy(notice.id, { severity: "ACTION", needsReply: true });
     return true;
   }
@@ -2579,6 +2602,7 @@ export class Engine {
    * gets a read-only copy, and Activity keeps a row. Never a push: the row's dot is the only signal.
    */
   private directNote(by: Agent, it: Item, outcome: Closed, note: string | null): void {
+    if (this.scopeMail(it)) return;
     const words = note?.trim() ? note.trim().slice(0, 2000) : null;
     const t = this.now();
     if (it.about?.startsWith("decision:")) {
@@ -2818,6 +2842,7 @@ export class Engine {
       resendMs: this.settings.resendMs,
       batched: this.settings.batchInbox,
       openCards: this.needsYou().cards,
+      scopeDiscussion: this.settings.scopeDiscussion,
       scopeCards: this.scopeView().flatMap((p) => p.cards),
       live: (address) => live.get(address) ?? (live.set(address, !!this.liveAt(address)), live.get(address)!),
       heldProjects: new Set(this.projects().filter((p) => p.heldAt).map((p) => p.slug)),
@@ -2877,9 +2902,15 @@ export class Engine {
     return (this.db.prepare(`SELECT * FROM direct_images WHERE item_id = ? ORDER BY n`).all(itemId) as DirectImageRow[]).map(imageOf);
   }
 
-  /** The owner's direct messages to a lead still in force: the last 48 h, newest first, whatever their state. */
   directInForce(to: string): Item[] {
-    return (this.db.prepare(`SELECT * FROM items WHERE recipient = ? AND kind = 'owner.message' AND created_at >= ? ORDER BY created_at DESC`).all(to, this.now() - DIRECT_IN_FORCE_MS) as ItemRow[]).map(toItem);
+    const current = this.settings.scopeDiscussion ? "AND NOT EXISTS (SELECT 1 FROM scope_messages m WHERE m.id=items.id AND m.withdrawn_at IS NOT NULL)" : "";
+    return (this.db.prepare(`SELECT * FROM items WHERE recipient = ? AND kind = 'owner.message' AND created_at >= ? ${current} ORDER BY created_at DESC`).all(to, this.now() - DIRECT_IN_FORCE_MS) as ItemRow[]).map(toItem);
+  }
+
+  private directView(it: Item, unread: Map<string, number>) {
+    const message = directMessageOf(it, unread, this.directImagesOf(it.id));
+    const scope = this.scopeMail(it);
+    return scope ? { ...message, note: scope.text, answeredAt: scope.at, unread: false } : message;
   }
 
   /**
@@ -2900,7 +2931,7 @@ export class Engine {
       for (const id of unread.keys()) if (!items.some((it) => it.id === id)) { const it = this.item(id); if (it) items.push(it); }
       if (!items.length) continue;
       items.sort((x, y) => y.createdAt - x.createdAt);
-      out.set(slug, { messages: items.map((it) => directMessageOf(it, unread, this.directImagesOf(it.id))), unread: unread.size > 0 });
+      out.set(slug, { messages: items.map((it) => this.directView(it, unread)), unread: unread.size > 0 });
     }
     return out;
   }
@@ -2917,7 +2948,7 @@ export class Engine {
       .all(`lead:${slug}`, before ?? Number.MAX_SAFE_INTEGER, n + 1) as ItemRow[];
     const answers = this.db.prepare(`SELECT ref, MAX(at) AS at FROM events WHERE project = ? AND at > ? AND kind = 'direct-answer' GROUP BY ref`);
     const unread = new Map((answers.all(slug, this.directSeen(slug)) as { ref: string; at: number }[]).map((r) => [r.ref, r.at]));
-    return { messages: rows.slice(0, n).map(toItem).map((it) => directMessageOf(it, unread, this.directImagesOf(it.id))), more: rows.length > n };
+    return { messages: rows.slice(0, n).map(toItem).map((it) => this.directView(it, unread)), more: rows.length > n };
   }
 
   /** When the owner last looked at a project's direct thread (opened its composer): answers after it are new. */
@@ -4020,7 +4051,7 @@ export class Engine {
       if (!s || !this.liveAt(lead)) continue;
       if (!this.hadRealTurnSince(lead, s.updatedAt)) continue; // before the key or nudged_at is spent: deferred, not lost
       const key = `status-outdated:${slug}:${s.updatedAt}`;
-      if (this.db.prepare(`SELECT 1 FROM items WHERE sender = 'orchestrator' AND send_key = ?`).get(key)) continue;
+      if (this.db.prepare(`SELECT 1 FROM items WHERE sender = 'orchestrator' AND recipient = ? AND send_key = ?`).get(lead, key)) continue;
       // the stale nudge already asked for a new status within its window: one ask is enough
       const n = this.db.prepare(`SELECT nudged_at FROM lead_status WHERE project = ?`).get(slug) as { nudged_at: number | null } | undefined;
       if (n?.nudged_at != null && n.nudged_at > s.updatedAt && this.now() - n.nudged_at < STATUS_STALE_MS) continue;
@@ -4141,6 +4172,7 @@ export class Engine {
       const detached = d.merged.map((mid) => this.decision(mid)).filter((m): m is Decision => !!m && m.state === "merged");
       d.merged = [];
       this.save(d, "revise", by.address, why, null);
+      if (this.settings.scopeDiscussion && d.orchestrator.scope && discussionFor(this.db, d)) this.invalidateScopeClose(d);
       for (const m of detached) {
         m.state = "open";
         m.merged_into = null;
@@ -4256,6 +4288,7 @@ export class Engine {
       this.save(d, "add", by.address, null, null);
       if (scoping) {
         this.fileInScope(d, by.address);
+        if (this.settings.scopeDiscussion) enroll(this.db, d);
         return this.mustDecision(d.id);
       }
       if (this.ruleSettles(d)) return this.mustDecision(d.id);
@@ -4835,13 +4868,132 @@ export class Engine {
     if (d.withdrawn?.moot) throw new EngineError("bad_state", `${d.id} was marked moot by ${d.withdrawn.by} (${d.withdrawn.reason}); it is off Needs you and nothing was sent`);
   }
 
+  private scopeDecision(id: string, lead?: Agent) {
+    if (!this.settings.scopeDiscussion) throw new EngineError("bad_state", "Scope discussion is disabled");
+    const d = this.mustDecision(id);
+    if (lead && (lead.role !== "lead" || lead.project !== d.project || lead.address !== d.orchestrator.asker || this.liveAt(lead.address)?.threadId !== lead.threadId))
+      throw new EngineError("forbidden", "Only the lead who asked this question can reply");
+    return d;
+  }
 
-  personAnswer(id: string, rev: number, option: string | null, text: string | null, via: "desktop" | "phone" | "voice", supersedes?: string[]): Decision {
+  private scopeCard(d: Decision) {
+    const discussion = discussionFor(this.db, d);
+    if (!discussion || !d.orchestrator.scope || !d.project || this.project(d.project)?.archivedAt)
+      throw new EngineError("bad_state", "This question is not open for discussion");
+    return discussion;
+  }
+
+  private advanceScope(d: Decision, by: string, note: string) {
+    this.db.prepare("UPDATE scope_cards SET turn=turn+1 WHERE decision_id=?").run(d.id);
+    this.save(d, "notify", by, note, d.rev);
+    this.invalidateScopeClose(d);
+  }
+
+  private invalidateScopeClose(d: Decision) {
+    const rows = this.db.prepare(`SELECT json FROM decisions WHERE project=? AND state='asked'
+      AND json_extract(json,'$.orchestrator.scoping_done') IS NOT NULL
+      AND json_extract(json,'$.orchestrator.scoping_done.task') IS ?`).all(d.project, d.orchestrator.scope_task ?? null) as { json: string }[];
+    for (const row of rows) this.save(JSON.parse(row.json), "notify", "engine", `Discussion changed on ${d.id}`, null);
+  }
+
+  scopeDiscuss(input: ScopeDiscuss): ScopeDelta {
+    return this.scopeMessage(input);
+  }
+
+  scopeRespond(lead: Agent, input: ScopeRespond): ScopeDelta {
+    return this.scopeMessage(input, lead);
+  }
+
+  private scopeMessage(input: ScopeDiscuss | ScopeRespond, lead?: Agent): ScopeDelta {
     return tx(this.db, () => {
-      const d = this.mustDecision(id);
-      this.refuseMoot(d);
-      if (d.rev !== rev) throw new EngineError("conflict", `${id} changed since you saw it`);
-      if (d.state !== "asked" || !d.ask) throw new EngineError("bad_state", `${id} is ${d.state}`);
+      const d = this.scopeDecision(input.decisionId, lead);
+      const author = lead?.address ?? "person";
+      input = { ...input, retryKey: input.retryKey.trim() };
+      if ("images" in input && !input.images?.length) delete input.images;
+      if (!input.retryKey || input.retryKey.length > 200 || ("replyTo" in input) !== !!lead)
+        throw new EngineError("invalid", "Invalid discussion request");
+      const hash = createHash("sha256").update(JSON.stringify(input, Object.keys(input).sort())).digest("hex");
+      const prior = this.db.prepare("SELECT payload_hash,result FROM scope_messages WHERE author=? AND retry_key=?")
+        .get(author, input.retryKey) as { payload_hash: string; result: string } | undefined;
+      if (prior?.payload_hash === hash) return JSON.parse(prior.result) as ScopeDelta;
+      const discussion = this.scopeCard(d);
+      if (prior) throw new ScopeConflict(d, discussion, "This retry key was used for another message");
+      if (d.state !== "asked") throw new ScopeConflict(d, discussion, "The question has closed");
+      const text = input.text.trim();
+      let id: string;
+      let replyTo: string | null = null;
+      if ("replyTo" in input) {
+        replyTo = input.replyTo;
+        if (!discussion.pendingNotes.some(n => n.id === replyTo)) throw new ScopeConflict(d, discussion, "That note is no longer pending on this question");
+        if (!text || text.length > 4000) throw new EngineError("invalid", "Give a reply of 1 to 4000 characters");
+        id = `sr-${hex(8)}`;
+        this.closeItems("id = ?", [replyTo], "done", null);
+      } else {
+        if (d.rev !== input.revision) throw new ScopeConflict(d, discussion, "The question changed. Refresh before sending");
+        id = this.ownerMessage(d.project!, text, null, input.images, `decision:${d.id}`).id;
+      }
+      this.db.prepare(`INSERT INTO scope_messages(id,decision_id,revision,turn,section,author,text,at,reply_to,retry_key,payload_hash,result)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,'')`).run(id, d.id, d.rev, discussion.turn + 1, d.request.title, author, text, this.now(), replyTo, input.retryKey, hash);
+      this.advanceScope(d, author, replyTo ? `Reply ${id} to ${replyTo}` : `Note ${id}`);
+      const result = { id, revision: d.rev, discussion: discussionFor(this.db, d)! };
+      this.db.prepare("UPDATE scope_messages SET result=? WHERE id=?").run(JSON.stringify(result), id);
+      return result;
+    });
+  }
+
+  withdrawAndChoose(input: WithdrawAndChoose): ScopeDelta {
+    return tx(this.db, () => {
+      const d = this.scopeDecision(input.decisionId);
+      const discussion = this.scopeCard(d);
+      const ids = new Set(input.pendingNoteIds);
+      if (d.rev !== input.revision || discussion.turn !== input.turn || discussion.nextActor !== "lead" ||
+        ids.size !== input.pendingNoteIds.length || ids.size !== discussion.pendingNotes.length || discussion.pendingNotes.some(n => !ids.has(n.id)))
+        throw new ScopeConflict(d, discussion, "Review the current notes and confirm your choice again");
+      if (!d.ask?.options.some(o => o.id === input.option)) throw new EngineError("invalid", "Choose an option on this question");
+      const mark = this.db.prepare("UPDATE scope_messages SET withdrawn_at=? WHERE id=?");
+      for (const id of ids) {
+        mark.run(this.now(), id);
+        this.closeItems("id = ?", [id], "superseded", null);
+      }
+      const note = `The owner withdrew ${[...ids].join(", ")}. No reply is needed.`;
+      this.advanceScope(d, "person", note);
+      const answered = this.personAnswer(d.id, d.rev, input.option, null, "withdrawAndChoose");
+      this.put({ recipient: d.orchestrator.asker, sender: "person", kind: "notice", ref: d.id, body: `${d.id}: ${note}`, needsAck: false });
+      return { id: d.id, revision: answered.rev, discussion: discussionFor(this.db, answered)! };
+    });
+  }
+
+  private checkScopeAnswer(d: Decision, rev: number) {
+    if (!this.settings.scopeDiscussion || !d.orchestrator.scope) return;
+    if (d.orchestrator.scoping_done && rev !== d.rev)
+      throw new ScopeConflict(d, { turn: d.rev, nextActor: d.state === "asked" ? "owner" : null, pendingNotes: [], replies: [], latestRevisionReason: null }, "Scope changed. Refresh before choosing");
+    const discussion = discussionFor(this.db, d);
+    if (discussion && (rev !== d.rev || discussion.nextActor === "lead" || d.state !== "asked"))
+      throw new ScopeConflict(d, discussion, "Review the latest discussion. Wait for a reply or withdraw the pending notes and choose");
+  }
+
+  private checkScopeClose(project: string, task: string | null) {
+    if (!this.settings.scopeDiscussion) return;
+    const pending = pendingScope(this.db, project, task)[0];
+    if (pending) {
+      const d = this.mustDecision(pending.decisionId);
+      throw new ScopeConflict(d, discussionFor(this.db, d)!, `Resolve the pending notes on ${d.id} before closing scope`);
+    }
+  }
+
+  answerable(id: string, rev: number) {
+    const d = this.mustDecision(id);
+    this.refuseMoot(d);
+    this.checkScopeAnswer(d, rev);
+    if (d.rev !== rev) throw new EngineError("conflict", `${id} changed since you saw it`);
+    if (d.state !== "asked" || !d.ask) throw new EngineError("bad_state", `${id} is ${d.state}`);
+    return d as Decision & { ask: NonNullable<Decision["ask"]> };
+  }
+
+  personAnswer(id: string, rev: number, option: string | null, text: string | null, via: "desktop" | "phone" | "voice" | "withdrawAndChoose", supersedes?: string[]): Decision {
+    return tx(this.db, () => {
+      const d = this.answerable(id, rev);
+      if (option === "1" && d.orchestrator.scoping_done && d.project) this.checkScopeClose(d.project, d.orchestrator.scoping_done.task ?? null);
       const t = text?.trim() || null;
       const opt = option === null ? null : d.ask.options.find((o) => o.id === option);
       if (option !== null && !opt) throw new EngineError("invalid", `no option ${option}`);
@@ -4893,10 +5045,7 @@ export class Engine {
   /** `typed`: the code came through "Other" (looksLikeCode), so the card needn't have asked for one with a login block. */
   personSecret(id: string, rev: number, file: string, via: "desktop" | "phone" | "voice", typed = false): Decision {
     return tx(this.db, () => {
-      const d = this.mustDecision(id);
-      this.refuseMoot(d);
-      if (d.rev !== rev) throw new EngineError("conflict", `${id} changed since you saw it`);
-      if (d.state !== "asked" || !d.ask) throw new EngineError("bad_state", `${id} is ${d.state}`);
+      const d = this.answerable(id, rev);
       if (!typed && !(d.request.blocks ?? []).some((b) => b.kind === "login" && b.paste)) throw new EngineError("invalid", `${id} doesn't ask for a code`);
       const text = `${this.owner.Name} pasted the code. It is in ${file} (only this user can read it). Read it straight into the command (for example \`cmd < ${file}\`); never print it or copy it into a message, file or commit. It is deleted when you ack this, or after ${Math.round(SECRET_TTL_MS / 60000)} min.`;
       d.state = "answered";
@@ -5611,6 +5760,7 @@ export class Engine {
     tx(this.db, () => {
       if (this.project(slug)) throw new EngineError("conflict", `${slug} is already a project`);
       this.db.prepare(`INSERT INTO projects (slug, bb_project_id, priority, created_at, mode) VALUES (?, NULL, ?, ?, ?)`).run(slug, priority, this.now(), mode);
+      if (this.settings.scopeDiscussion && mode === "scoping") openCycle(this.db, slug, null, this.now());
       if (mode === "scoping") this.event({ kind: "mode", project: slug, address: `lead:${slug}`, threadId: null, value: mode, note: by });
       this.boardAdd("notice", by, slug, title, body, null);
     });
@@ -5635,6 +5785,13 @@ export class Engine {
       if (!p) throw new EngineError("not_found", `no project ${slug}`);
       if (p.archivedAt) throw new EngineError("bad_state", `${slug} is archived`);
       if (p.mode === mode) return p;
+      if (this.settings.scopeDiscussion) {
+        if (mode === "scoping") openCycle(this.db, slug, null, this.now());
+        else {
+          this.checkScopeClose(slug, null);
+          endCycle(this.db, slug, null, this.now());
+        }
+      }
       this.db.prepare(`UPDATE projects SET mode = ? WHERE slug = ?`).run(mode, slug);
       this.event({ kind: "mode", project: slug, address: `lead:${slug}`, threadId: null, value: mode, note: by, ref: card });
       const o = this.owner;
@@ -5748,6 +5905,7 @@ export class Engine {
       if (dup) throw new EngineError("conflict", `${slug} already has an open scoping task ${JSON.stringify(n)} (${dup.id}): file into it, or pick another name`);
       const id = `st-${hex(4)}`;
       this.db.prepare(`INSERT INTO scoping_tasks (id, project, name, state, opened_by, opened_at) VALUES (?, ?, ?, 'scoping', ?, ?)`).run(id, slug, n, by, this.now());
+      if (this.settings.scopeDiscussion) openCycle(this.db, slug, id, this.now());
       this.event({ kind: "scope-task", project: slug, address: `lead:${slug}`, threadId: null, value: "scoping", note: n, ref: id });
       const o = this.owner;
       const what = `${by === "person" ? o.Name : by} opened scoping task ${id} ${JSON.stringify(n)} in ${slug}: the cards and deliverables filed with that task go only to the project's card in Projects, under the task, and no standing rule settles them. The rest of ${slug} goes the normal way.`;
@@ -5775,6 +5933,10 @@ export class Engine {
   private closeTask(id: string, state: Exclude<ScopingTaskState, "scoping">, by: string, card: string | null, summary: string | null, doc: string | null): number {
     const t = this.task(id);
     if (!t || t.state !== "scoping") return 0;
+    if (this.settings.scopeDiscussion) {
+      this.checkScopeClose(t.project, id);
+      endCycle(this.db, t.project, id, this.now());
+    }
     const lead = `lead:${t.project}`;
     const who = by === "person" ? this.owner.Name : by;
     this.db.prepare(`UPDATE scoping_tasks SET state = ?, closed_at = ?, summary = ?, doc = ? WHERE id = ?`).run(state, this.now(), summary, doc, id);
@@ -5925,7 +6087,11 @@ export class Engine {
     });
   }
 
-  scopeView(): { slug: string; whole: boolean; tasks: ScopingTask[]; cards: Decision[]; deliverables: Deliverable[] }[] {
+  scopeAwaitingLead(project?: string | null): Set<string> {
+    return new Set(this.settings.scopeDiscussion ? pendingScope(this.db, project).map(m => m.decisionId) : []);
+  }
+
+  scopeView(): { slug: string; whole: boolean; tasks: ScopingTask[]; cards: (Decision & { discussion?: ScopeDiscussion })[]; deliverables: Deliverable[] }[] {
     const rows = this.db
       .prepare(`SELECT slug, mode FROM projects p WHERE archived_at IS NULL AND (mode = 'scoping' OR EXISTS (SELECT 1 FROM scoping_tasks t WHERE t.project = p.slug AND t.state = 'scoping')) ORDER BY slug`)
       .all() as { slug: string; mode: string }[];
@@ -5933,7 +6099,11 @@ export class Engine {
       slug,
       whole: mode === "scoping",
       tasks: this.openTasks(slug),
-      cards: (this.db.prepare(`SELECT json FROM decisions WHERE project = ? AND state = 'asked' AND json_extract(json, '$.orchestrator.scope') = 1 ORDER BY id`).all(slug) as { json: string }[]).map((r) => JSON.parse(r.json) as Decision),
+      cards: (this.db.prepare(`SELECT json FROM decisions WHERE project = ? AND state = 'asked' AND json_extract(json, '$.orchestrator.scope') = 1 ORDER BY id`).all(slug) as { json: string }[]).map((r) => {
+        const d = JSON.parse(r.json) as Decision;
+        const discussion = this.settings.scopeDiscussion && discussionFor(this.db, d);
+        return discussion ? { ...d, discussion } : d;
+      }),
       deliverables: (this.db.prepare(`SELECT json FROM deliverables WHERE project = ? AND state = 'review' AND json_extract(json, '$.scope') = 1 ORDER BY updated_at DESC`).all(slug) as { json: string }[]).map((r) => JSON.parse(r.json) as Deliverable),
     }));
   }
@@ -5990,7 +6160,9 @@ export class Engine {
       const worker = `thread:${slug}:`;
       const direct = this.db.prepare(`SELECT * FROM items WHERE kind = 'owner.message' AND state IN ('pending','queued','delivered')
         AND (recipient = ? OR substr(recipient, 1, ?) = ?)`).all(lead, worker.length, worker) as ItemRow[];
-      for (const row of direct) this.dead(toItem(row), "project archived before its lead answered the owner's direct message");
+      const pending = this.settings.scopeDiscussion ? pendingScope(this.db, slug) : [];
+      const notes = new Set(pending.map(m => m.id));
+      for (const row of direct) if (!notes.has(row.id)) this.dead(toItem(row), "project archived before its lead answered the owner's direct message");
       const ours = (addr: string) => addr === lead || addr.startsWith(worker);
       const open = (this.db.prepare(`SELECT id, asker, origin FROM decisions WHERE state IN ('open','asked')`).all() as { id: string; asker: string; origin: string }[]).filter(
         (r) => ours(r.asker) || ours(r.origin),
@@ -6002,9 +6174,10 @@ export class Engine {
         for (const step of status.steps) delete step.ownerBlocker;
         this.db.prepare(`UPDATE lead_status SET json = ? WHERE project = ?`).run(JSON.stringify(status), slug);
       }
+      const discussing = new Set(pending.map(m => m.decisionId));
       for (const { id } of open) {
         const d = this.mustDecision(id);
-        if (d.state === "withdrawn") continue;
+        if (d.state === "withdrawn" || discussing.has(id)) continue;
         d.state = "withdrawn";
         d.withdrawn = { by: "person", at: iso(this.now()), reason: note };
         d.deferred = null;
@@ -6016,7 +6189,7 @@ export class Engine {
       if (this.settings.batchInbox) this.stuckInboxes();
       const who = agents.length ? agents.map((a) => a.address).join(", ") : "no agents";
       const closed = waits.length ? ` ${waits.length} PR wait${waits.length === 1 ? "" : "s"} closed.` : "";
-      this.boardAdd("archived", by, slug, `${slug} archived`, `Retired ${who}; ${open.length} open card${open.length === 1 ? "" : "s"} withdrawn.${closed} Its deliverables and outputs stay. Bring it back from Archived.`, null);
+      this.boardAdd("archived", by, slug, `${slug} archived`, `Retired ${who}; ${open.length - discussing.size} open card${open.length - discussing.size === 1 ? "" : "s"} withdrawn.${closed} Its deliverables and outputs stay. Bring it back from Archived.`, null);
       this.ports.changed();
       return { threadIds: agents.map((a) => a.threadId) };
     });
@@ -6178,6 +6351,7 @@ export class Engine {
     const everyAgent = this.db.prepare(`SELECT thread_id, address, role, project, status, idle_at, retired_at FROM agents`).all() as (SummaryInput["agents"][number] & { project: string | null })[];
     const agents = everyAgent.filter((a): a is SummaryInput["agents"][number] & { project: string } => (a.role === "lead" || a.role === "thread") && a.project !== null);
     const statuses = this.leadStatuses();
+    const leadTurns = this.scopeAwaitingLead();
     const decisions = (
       this.db
         .prepare(
@@ -6187,7 +6361,7 @@ export class Engine {
            FROM decisions WHERE state IN ('open','asked')`,
         )
         .all() as { id: string; state: string; level: string; asker: string; origin: string; project: string | null; title: string; created: string; asked: string | null; deferred: number; held: string | null; question: string | null }[]
-    ).map((d) => ({ id: d.id, state: d.state, level: d.level, asker: d.asker, origin: d.origin, title: d.title, createdAt: Date.parse(d.created), askedAt: Date.parse(d.asked ?? d.created), endedAt: null, deferred: !!d.deferred, heldBehind: d.held, question: d.question ?? undefined }) satisfies DecisionLite);
+    ).filter(d => !leadTurns.has(d.id)).map((d) => ({ id: d.id, state: d.state, level: d.level, asker: d.asker, origin: d.origin, title: d.title, createdAt: Date.parse(d.created), askedAt: Date.parse(d.asked ?? d.created), endedAt: null, deferred: !!d.deferred, heldBehind: d.held, question: d.question ?? undefined }) satisfies DecisionLite);
     const active = new Set(projects.map((p) => p.slug));
     const activeAddresses = new Set(agents.filter((a) => active.has(a.project)).map((a) => a.address));
     const rawSummaryItems = (
@@ -6277,7 +6451,7 @@ export class Engine {
           now: t,
           heldAt: p.held_at,
           hasLead: mine.some((a) => a.role === "lead" && a.retired_at === null && a.status !== "archived"),
-          status: status ? { waits: statusWaits, blockers: status.blockers, updatedAt: status.updatedAt } : null,
+          status: status ? { waits: statusWaits.filter(w => w.kind !== "owner" || !w.ref || !leadTurns.has(w.ref)), blockers: status.blockers, updatedAt: status.updatedAt } : null,
           agents: mine,
           decisions: decisions.filter((d) => ours.has(d.asker) || ours.has(d.origin)),
           items: items.filter((i) => ours.has(i.sender) || ours.has(i.recipient)),
@@ -8162,6 +8336,7 @@ export class Engine {
         agents: () => this.agents(),
         openTasks: (slug) => this.openTasks(slug),
         taskPlanner: (taskId) => this.taskPlanner(taskId),
+        pendingScope: (project) => this.settings.scopeDiscussion ? pendingScope(this.db, project) : [],
         directInForce: (address) => this.directInForce(address),
         scopeLines: () => this.scopeLines(),
         openWaits: (address) => this.openWaits(address),

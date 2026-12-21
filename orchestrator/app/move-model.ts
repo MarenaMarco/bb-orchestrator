@@ -1,5 +1,5 @@
 import type { Projects } from "../contract.ts";
-import type { OwnerItem } from "./owner-queue.ts";
+import { needsOwner, type OwnerItem } from "./owner-queue.ts";
 
 export const GROUPS = [
   "Your move",
@@ -18,7 +18,7 @@ export function moveOf(p: Projects[number], queue: OwnerItem[], projects: Projec
   const who = w?.who?.trim() || "";
   const waitProjects = [who, w?.ref ?? ""].map((ref) => /^(?:thread|lead):([^:]+)/.exec(ref)?.[1] || ref);
   const target = projects.find((other) => !other.archivedAt && other.slug !== p.slug && waitProjects.includes(other.slug));
-  const item = queue[0];
+  const item = queue.find(needsOwner);
   const unnamed = p.prs?.find(
     (pr) => pr.state === "open" && pr.attention === "ready_to_merge" && !p.handedOff?.some((h) => h.pr === pr.url),
   );
@@ -32,6 +32,7 @@ export function moveOf(p: Projects[number], queue: OwnerItem[], projects: Projec
   let group: Group;
   if (item) group = "Your move";
   else if (p.heldAt || !p.lead) group = "Idle";
+  else if (queue.length) group = "Agents at work";
   else if (target || w?.kind === "lead") group = "Waiting on another project";
   else if (who && (["external", "colleague", "pr"].includes(w?.kind ?? "") || /lead|reviewer/i.test(who)))
     group = "Waiting on other people";
@@ -60,7 +61,7 @@ export function moveOf(p: Projects[number], queue: OwnerItem[], projects: Projec
             ? "The lead named the owner but filed no open ask."
             : "The lead hasn’t named who moves next.";
   const nudges: Nudge[] = [];
-  if (!item && p.lead && !p.heldAt) {
+  if (!queue.length && p.lead && !p.heldAt) {
     if (group === "Unclear whose move")
       nudges.push({
         label: "What do you need from me?",

@@ -64,6 +64,7 @@ export interface RecoveryViewContext {
   agents(): Agent[];
   openTasks(slug: string): ScopingTask[];
   taskPlanner(taskId: string): Agent | null;
+  pendingScope?(project: string): { decisionId: string; id: string }[];
   directInForce(address: string): Item[];
   scopeLines(): string[];
   openWaits(address: string): RecoveryWaitRow[];
@@ -1266,6 +1267,12 @@ export function buildRecoveryView(ctx: RecoveryViewContext, a: Agent, opts: Inbo
   }
 
   if (a.role === "lead") {
+    const pending = a.project ? ctx.pendingScope?.(a.project) : undefined;
+    if (pending?.length) sections.push({
+      header: "Scope notes awaiting your reply (mail acknowledgements leave them open):",
+      lines: pending.map(({ decisionId, id }) => ({ text: `- orch_scope_respond(decisionId="${decisionId}", replyTo="${id}", text, retryKey) · read with orch_inbox(id="${id}")` })),
+      hiddenBase: 0, priority: 0, minKeep: 1,
+    });
     const force = ctx.directInForce(a.address);
     if (force.length) {
       const cap = expanded ? 10 : 5;

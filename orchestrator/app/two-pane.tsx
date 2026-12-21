@@ -23,7 +23,7 @@ import { ProjectPins, pinsCss } from "./pins.tsx";
 import { PathwaysPart } from "./pathways.tsx";
 import { ProjectExpandBody } from "./project-expand.tsx";
 import { ProjectMoreMenu } from "./project-menu.tsx";
-import { isProjectRunning, projectBuilderLine, projectFlagPill, projectMotionDot, projectStepsFreshness } from "./projects-model.ts";
+import { isLeadLive, isProjectRunning, projectBuilderLine, projectFlagPill, projectMotionDot, projectStepsFreshness } from "./projects-model.ts";
 import { foldDrawerMotionCss, isProjectLive, settleMotionCss, useDetailPresence, useSettleState, useSkeletonDelay } from "./motion.ts";
 import { DeliverableCardSkeleton, TwoPaneDeliveredListSkeleton } from "./skeletons.tsx";
 import { workstreamCss } from "./workstream-lines.tsx";
@@ -477,6 +477,7 @@ export function TwoPaneProjects({
     <PhoneStep
       key={targetScopeItem.id}
       item={targetScopeItem}
+      leadLive={isLeadLive(projects.find(p => p.slug === targetScopeItem.project)?.lead ?? null)}
       presets={[]}
       refetchAll={refetchAll}
       onDone={onClearSelection}

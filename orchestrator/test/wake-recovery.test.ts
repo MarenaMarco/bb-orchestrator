@@ -827,17 +827,19 @@ test("a notice the CoS has read reopens, same id and unread, when an inbox rejoi
 
 test("on start, old per-recipient stuck notices close once, and nothing else does", () => {
   const s = setup();
-  const put = (key: string) => {
-    const it = (s.e as unknown as { put(i: object): Item }).put({ recipient: "cos", sender: "orchestrator", kind: "notice", body: "old alarm", key, needsAck: false });
+  const put = (key: string, recipient = "cos") => {
+    const it = (s.e as unknown as { put(i: object): Item }).put({ recipient, sender: "orchestrator", kind: "notice", body: "old alarm", key, needsAck: false });
     s.e.batch.policy(it.id, { severity: "ACTION" });
     return it.id;
   };
   const legacy = put("inbox-stuck:thread:demo:1:42");
+  const unrelated = put("inbox-stuck:thread:demo:1:42", s.lead.address);
   const answered = put("inbox-stuck:thread:demo:2:43");
   s.db.prepare("UPDATE items SET state = 'closed', closed_at = ?, outcome = 'done' WHERE id = ?").run(s.clock.t, answered);
   const current = put("inbox-stuck:1764600000000");
   s.restart();
   assert.equal(s.item(legacy)!.state, "closed");
+  assert.notEqual(s.item(unrelated)!.state, "closed");
   const digest = s.e.batch.read(s.cos).text;
   for (const id of [legacy, answered]) assert.doesNotMatch(digest, new RegExp(id), "an old notice, closed or not, leaves the digest");
   assert.match(digest, new RegExp(current));

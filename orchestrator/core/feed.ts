@@ -1,4 +1,5 @@
-// The Feed tab's read (D2-D6): one paged list of posts by latest agent activity, reply counts from one grouped query.
+import type { ScopeDiscussion } from "../contract.ts";
+import { needsOwnerTurn } from "./owner-turn.ts";
 import { type Db, prepareHinted } from "./db.ts";
 import { replacementFields, type Decision, type Deliverable } from "./model.ts";
 import { decodeStatus } from "./status.ts";
@@ -42,7 +43,7 @@ export interface FeedPost {
   needsOwner: boolean;
   isNew: boolean;
   outcome: string | null;
-  card: { id: string; rev: number; options: { id: string; label: string; detail: string; recommended: boolean }[]; allowText: boolean; merge: boolean; replacement?: string; supersedes?: string[] } | null;
+  card: { discussion?: ScopeDiscussion; id: string; rev: number; options: { id: string; label: string; detail: string; recommended: boolean }[]; allowText: boolean; merge: boolean; replacement?: string; supersedes?: string[] } | null;
   deliverable: { id: string; rev: number; state: string; shots: number; thumb: string | null; thumbFile?: { hostId: string | null; path: string | null } | null } | null;
   status: { steps: { title: string; state: string }[]; needs: string | null } | null;
   url: string | null;
@@ -82,7 +83,8 @@ export interface FeedSource {
   resendMs: number;
   batched: boolean;
   openCards: Decision[];
-  scopeCards: Decision[];
+  scopeDiscussion?: boolean;
+  scopeCards: (Decision & { discussion?: ScopeDiscussion })[];
   live: (address: string) => boolean;
   heldProjects: ReadonlySet<string>;
   followups: ReadonlyMap<string, string>;
@@ -104,7 +106,7 @@ const isoBound = (top: number) => {
   const d = new Date(top);
   return Number.isNaN(d.getTime()) ? "~" : d.toISOString();
 };
-const ANSWER_AT = `CASE WHEN kind = 'cos.reply' THEN created_at WHEN ${LEAD_ANSWER} THEN closed_at END`;
+const scopeJoin = `LEFT JOIN scope_messages m ON m.id=items.id LEFT JOIN scope_messages r ON r.reply_to=m.id`;
 
 interface ItemRow {
   id: string;
@@ -123,9 +125,13 @@ interface ItemRow {
 }
 
 /** Each conversation's entry count and newest answer, from one grouped query on items_about. */
-function conversations(db: Db): Map<string, { n: number; answered: number | null }> {
+function conversations({ db, scopeDiscussion }: FeedSource): Map<string, { n: number; answered: number | null }> {
+  const lead = scopeDiscussion ? `(CASE WHEN m.id IS NULL THEN ${LEAD_ANSWER} ELSE r.id IS NOT NULL END)` : LEAD_ANSWER;
+  const at = scopeDiscussion ? "COALESCE(r.at,closed_at)" : "closed_at";
   const rows = db
-    .prepare(`SELECT about, COUNT(*) + SUM(CASE WHEN ${LEAD_ANSWER} THEN 1 ELSE 0 END) AS n, MAX(${ANSWER_AT}) AS answered FROM items WHERE about IS NOT NULL AND kind IN ('owner.message','owner.cos','cos.reply') GROUP BY about`)
+    .prepare(`SELECT about, COUNT(*) + SUM(CASE WHEN ${lead} THEN 1 ELSE 0 END) AS n,
+      MAX(CASE WHEN kind='cos.reply' THEN created_at WHEN ${lead} THEN ${at} END) AS answered
+      FROM items ${scopeDiscussion ? scopeJoin : ""} WHERE about IS NOT NULL AND kind IN ('owner.message','owner.cos','cos.reply') GROUP BY about`)
     .all() as { about: string; n: number; answered: number | null }[];
   return new Map(rows.map((r) => [r.about, { n: r.n, answered: r.answered }]));
 }
@@ -181,12 +187,29 @@ function revAt(revs: { rev: number; at: number }[] | undefined, at: number): num
 
 /** One conversation's entries, oldest first: each owner message, then the answer it got. */
 function entries(rows: ItemRow[], src: FeedSource, revs: Map<string, { rev: number; at: number }[]>, images: Map<string, number>): FeedMsg[] {
+  const tracked = new Map<string, { withdrawn: number | null; id: string | null; text: string; at: number }>();
+  if (src.scopeDiscussion) {
+    const ids = rows.filter(r => r.kind === "owner.message" && r.about.startsWith("decision:")).map(r => r.id);
+    if (ids.length) {
+      const messages = src.db.prepare(`SELECT m.id AS note,m.withdrawn_at AS withdrawn,r.id,r.text,r.at
+        FROM scope_messages m LEFT JOIN scope_messages r ON r.reply_to=m.id WHERE m.id IN (${ids.map(() => "?").join(",")})`)
+        .all(...ids) as { note: string; withdrawn: number | null; id: string | null; text: string; at: number }[];
+      for (const msg of messages) tracked.set(msg.note, msg);
+    }
+  }
   const replied = new Set(rows.filter((r) => r.kind === "cos.reply" && r.ref).map((r) => r.ref!));
   const out: FeedMsg[] = [];
   for (const r of rows) {
     const rv = revAt(revs.get(r.about), r.created_at);
     if (r.kind === "cos.reply") {
       out.push({ id: r.id, who: r.sender, text: r.body, at: r.created_at, rev: rv, state: null, tone: null, resend: false, images: 0, isNew: r.created_at > src.seen });
+      continue;
+    }
+    const scope = tracked.get(r.id);
+    if (scope) {
+      const state = scope.id ? "answered" : scope.withdrawn != null ? "withdrawn" : "Lead to reply";
+      out.push({ id: r.id, who: "person", text: r.body, at: r.created_at, rev: rv, state, tone: null, resend: false, images: images.get(r.id) ?? 0, isNew: false });
+      if (scope.id) out.push({ id: scope.id, who: r.recipient, text: scope.text, at: scope.at, rev: rv, state: null, tone: null, resend: false, images: 0, isNew: scope.at > src.seen });
       continue;
     }
     const leadAnswer = r.kind === "owner.message" && r.state === "closed" && !!r.note?.trim() && !(r.outcome === "superseded" && r.note === "project archived") && !r.note.startsWith("closed by ");
@@ -224,7 +247,8 @@ interface Cand {
   build: () => Omit<FeedPost, "activity" | "replies" | "thread" | "earlier" | "isNew" | "lineLive" | "held" | "self">;
 }
 
-const cardOf = (d: Decision): FeedPost["card"] => ({
+const cardOf = (d: Decision & { discussion?: ScopeDiscussion }): FeedPost["card"] => ({
+  ...(d.discussion ? { discussion: d.discussion } : {}),
   id: d.id,
   rev: d.rev,
   options: (d.ask?.options ?? d.request.options).map((o) => ({ id: o.id, label: o.label, detail: o.detail ?? "", recommended: !!o.recommended })),
@@ -236,7 +260,7 @@ const lineOfCard = (d: Decision) => (d.orchestrator.origin === "cos" ? "cos" : d
 const authorOfCard = (d: Decision) => (d.orchestrator.origin === "cos" || d.orchestrator.origin === "steward" ? d.orchestrator.origin : d.project ? `lead:${d.project}` : d.orchestrator.origin);
 const blank = { outcome: null, card: null, deliverable: null, status: null, url: null, prompt: null, to: null, scope: false, needsOwner: false } as const;
 
-function cardCand(d: Decision, open: boolean, scope: boolean): Cand {
+function cardCand(d: FeedSource["scopeCards"][number], open: boolean, scope: boolean): Cand {
   return {
     key: `decision:${d.id}`,
     at: ms(d.returned?.at) || ms(d.ask?.at) || ms(d.created_at),
@@ -251,7 +275,7 @@ function cardCand(d: Decision, open: boolean, scope: boolean): Cand {
       text: one(d.ask?.question ?? d.request.question),
       at: ms(d.returned?.at) || ms(d.ask?.at) || ms(d.created_at),
       scope,
-      needsOwner: open,
+      needsOwner: open && needsOwnerTurn(d.discussion),
       card: open ? cardOf(d) : null,
       outcome: open ? null : d.answer ? `answered: ${d.answer.label ?? one(d.answer.text ?? "", 80)}` : d.state,
     }),
@@ -382,7 +406,7 @@ export function feedPage(source: FeedSource, opts: { cursor: string | null; filt
   }
 
   // every conversation answered before the cursor lifts its post onto the page, whatever the post's own time
-  const conv = conversations(db);
+  const conv = conversations(src);
   for (const [key, c] of conv) {
     if (!c.answered || cands.has(key) || !before(c.answered, key)) continue;
     const lifted = candFor(db, src, key);
@@ -392,6 +416,9 @@ export function feedPage(source: FeedSource, opts: { cursor: string | null; filt
     }
   }
 
+  if (f === "needs") {
+    for (const d of src.scopeCards) if (!needsOwnerTurn(d.discussion)) cands.delete(`decision:${d.id}`);
+  }
   const activityOf = (c: Cand) => Math.max(c.at, conv.get(c.key)?.answered ?? 0);
   const sorted = [...cands.values()].map((c) => ({ c, activity: activityOf(c) })).filter((x) => before(x.activity, x.c.key));
   sorted.sort((a, b) => b.activity - a.activity || (a.c.key < b.c.key ? 1 : -1));
@@ -426,7 +453,7 @@ export function feedPage(source: FeedSource, opts: { cursor: string | null; filt
     seen: src.seen,
     newCount: opts.cursor ? 0 : sorted.filter((x) => x.activity > src.seen).length,
     counts: {
-      needsYou: src.openCards.filter((d) => !held(d.project)).length + src.scopeCards.filter((d) => !held(d.project)).length + src.prompts.length,
+      needsYou: src.openCards.filter((d) => !held(d.project)).length + src.scopeCards.filter((d) => !held(d.project) && needsOwnerTurn(d.discussion)).length + src.prompts.length,
       delivered: reviewCount,
       alerts: (db.prepare(`SELECT COUNT(*) AS n FROM board WHERE kind IN ('alarm','dead') AND at > ?`).get(src.seen) as { n: number }).n,
     },
