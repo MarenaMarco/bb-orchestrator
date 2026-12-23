@@ -66,9 +66,7 @@ async function checkLeadMeters(page, shot) {
     });
   });
   assert.equal(await bars.count(), 20);
-  assert(
-    await bars.evaluateAll((nodes) => nodes.every((el) => el.offsetWidth > 80 && el.offsetHeight >= 4)),
-  );
+  assert(await bars.evaluateAll((nodes) => nodes.every((el) => el.offsetWidth > 80 && el.offsetHeight >= 4)));
   assert.equal(await task(4).locator(".working").count(), 1);
   assert.equal(await task(5).locator(".stages .current").count(), 1);
   assert.equal(await task(5).locator(".stages i").count(), 4);
@@ -194,7 +192,9 @@ async function checkProjectTags(page) {
     window.liveReceive({ kind: "board", data });
     requestHistory();
   });
-  await page.waitForSelector("#history .draftScope");
+  await page.waitForFunction(() =>
+    document.querySelector("#history .draftScope")?.textContent.includes("200 cases"),
+  );
   assert.equal(await page.locator(".me .topic").count(), 0);
   assert.equal(await page.locator("button.topic").count(), 3);
   assert.equal(await page.locator(".topic.general").count(), 2);
@@ -257,12 +257,12 @@ async function exercise(page) {
       { role: "user", text: "Can you compare the next experiments before we expand the evaluation?" },
       {
         role: "assistant",
-        text: "**Evaluation** has processed 640 of 1,000 cases. The preview still needs access.\n\n| Experiment | Sample | What we learn |\n| --- | --- | --- |\n| Baseline | 80 cases | Check the current error rate |\n| Retry once | 80 cases | Count recovered cases |\n| Larger sample | 400 cases | Check stability |\n\nI’d start with the first two on the same cases. That isolates the effect of a retry.",
+        text: "**Evaluation** has processed 640 of 1,000 cases. Here’s how the three options did in the pilot.\n\n| Experiment | Cases | Budget | Recall |\n| --- | --- | --- | --- |\n| Baseline | 80 | $4 | 75% |\n| Retry once | 80 | $6 | 90% |\n| Second review | 80 | $12 | 95% |\n\nI’d test one retry against the baseline. It recovered 12 more cases for $2.",
       },
       { role: "user", text: "Keep the same sample. What would change in the report?" },
       {
         role: "assistant",
-        text: "I’ll put the two outcomes side by side and show any regressions separately. I’ll wait for your go-ahead before starting.",
+        text: "I’ll compare both runs in Evaluation and list the cases that regressed. I’ll wait for your go-ahead.",
       },
     ];
     window.testPosts = [];
@@ -375,6 +375,8 @@ async function exercise(page) {
   await page.waitForSelector("#model:not(:disabled)");
   await page.waitForSelector("#history .comparison");
   assert.equal(await page.locator("#history tbody tr").count(), 3);
+  assert.equal(await page.locator("#history .score").count(), 3);
+  assert.match(await page.locator("#history .draftScope").innerText(), /40 cases/);
   const project = (id) => '#leads .person[data-value="' + id + '"]';
   const talk = async (id) => {
     await click(project(id));
@@ -397,6 +399,16 @@ async function exercise(page) {
     ),
     false,
   );
+  // WebKit sends an empty brief when local summarization fails.
+  await page.evaluate(() => {
+    const lead = window.testBoard[1];
+    window.liveBrief(lead.id, lead.summary, {});
+    window.liveBrief(lead.id, "an older message", { next: "This is stale" });
+  });
+  const summary = await page.locator("#overview").innerText();
+  assert.match(summary, /Compare the groups at 800 cases and check the regression list/);
+  assert.match(summary, /64%/);
+  assert.doesNotMatch(summary, /This is stale/);
   await shot("project");
   for (const [width, height] of [
     [520, 600],
@@ -580,7 +592,7 @@ async function exercise(page) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
-    await exercise(await browser.newPage({ viewport: { width: 1300, height: 924 } }));
+    await exercise(await browser.newPage({ viewport: { width: 1300, height: 970 } }));
     console.log("Chat tests passed. All deliveries were mocked.");
   } finally {
     await browser.close();
