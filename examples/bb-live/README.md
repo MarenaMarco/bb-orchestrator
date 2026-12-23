@@ -4,9 +4,21 @@ BB Live is an optional macOS companion for an existing BB Orchestrator workspace
 
 The example lives outside the plugin build and needs no changes to a BB installation.
 
-![An experiment comparison with two dismissible updates above the composer](docs/inline.png)
+![A workspace with 20 leads showing reported run counts, a current step, CI results, and leads waiting for input](docs/leadBars.png)
 
-*All four screenshots use the browser test's synthetic workspace. Its sample tickets and pull requests illustrate optional feeds. The example runs with BB alone.*
+*The browser test generates all five screenshots with synthetic data. The sample tickets and pull requests illustrate optional feeds. BB Live runs with BB alone.*
+
+## Read a lead's progress
+
+Every lead keeps a bar in the sidebar, even when its latest update has no count. Hover for details or select the bar to open the project summary.
+
+| Example | What the bar means |
+| --- | --- |
+| Evaluation · 64% | The run reports 640 of 1,000 cases processed. An active child thread can supply the count. |
+| Import · 0% | The lead explicitly reported zero completed items. A missing count never becomes zero. |
+| Rollout · Step 3/4 | The blue segment marks the current step. Individual steps may take different amounts of time. |
+| API · CI 8/12 | Eight checks have finished on one linked pull request. Five passed, one failed and two were skipped. The remaining four have no final result in the example. |
+| No count | Green stripes mean active, amber stripes indicate a wait, and a gray track means idle. A dashed track signals unavailable data. |
 
 ## Run locally
 
@@ -23,9 +35,8 @@ The executable forwards `BB_SERVER_URL` if your CLI uses it. Launch from the sam
 
 ## Try it
 
-- Every lead has a progress bar. A solid fill shows the latest reported run percentage. A segmented bar highlights the current step in blue. A bar labeled **CI** counts finished checks for a single linked pull request, including skipped checks. Hover over the bar for the breakdown. When no count is available, green stripes indicate activity, amber stripes indicate a wait, and a gray track indicates inactivity. A dashed track means the data is unavailable.
 - Select a project name, status or update card to inspect its summary. Review the latest result, next step, pending inputs, child threads and any referenced work. Expand earlier updates for context. **Back to chat** or Escape returns to your previous draft. **Chat with lead** explicitly opens the project's existing BB conversation.
-- Up to two update cards appear below the conversation. The Chief of Staff sees cross-project signals. A lead's conversation shows that project and its threads. **All updates** reveals additional items. Use × to hide an individual signal in this session. **Restore** brings hidden items back. **Hide all** keeps updates collapsed across launches until you click **Show updates**.
+- Up to two [update cards](docs/inline.png) appear below the conversation. The Chief of Staff sees cross-project signals. A lead's conversation shows that project and its threads. **All updates** reveals additional items. Use × to hide an individual signal in this session. **Restore** brings hidden items back. **Hide all** keeps updates collapsed across launches until you click **Show updates**.
 - **Needs your input** comes from pending interactions or the Orchestrator decision count. Waiting on a dependency is labeled separately. Use BB for protected forms and approvals.
 - Toggle [**Activity**](docs/activity.png) to check other projects alongside the current thread. The desktop layout remembers the panel state. Click **Usage** for thread context and any limits reported by the provider.
 - Compare experiments in chat using a Markdown table with outer pipes. Code blocks and table contents are inert.
@@ -43,7 +54,7 @@ Before submitting, the worker checks the recipient against Orchestrator, validat
 
 - The Swift host loads bundled HTML in WebKit. The Python worker uses the CLI and communicates over pipes. It refreshes the project list roughly every 30 seconds and the visible conversation every 10 seconds, with background reads for pending replies. A failed read can leave cached information on screen.
 - This is a text conversation view. It reads recent User and Assistant entries from BB's minimal log. Use BB for attachments, full event history, approvals and provider changes. Message filtering is best effort. Treat the window as private.
-- Counts come from explicit run counters or percentages in the latest output. They can be stale. Open details for the source excerpt. The client does not estimate completion from elapsed time or a PR's check count.
+- Run percentages come from explicit counts or percentages in the latest output. They can be stale. Open the project summary to check the source excerpt. CI bars require one matching pull request with check counts from the optional feed. Steps and CI results stay separate from run percentages.
 - Local rules handle English and Italian updates. When Apple Foundation Models is available, it can shorten extracted fields on device. Inspect the excerpt before acting on a summary. Messages stay in their original language.
 - The example runs with BB alone. Optional ticket, pull request and historical report panels appear only with a separately packaged, trusted local feed adapter. No personal configuration, credentials or external account adapters are bundled.
 
@@ -56,7 +67,7 @@ python3 -B -m unittest discover -s tests
 node tests/chat.cjs
 ```
 
-For a read-only smoke test on an authenticated workspace, build the app and run the command below. It uses an ephemeral web view, checks history, leads, models, context and usage, and disables delivery in both the host and the worker.
+For a read-only smoke test on an authenticated workspace, build the app and run the command below. It uses an ephemeral web view, checks that every lead has a visible bar, and verifies history, project navigation, models, context and usage. Both the host and the worker disable delivery during verification.
 
 ```sh
 ./build/BB-Live.app/Contents/MacOS/BB-Live --verify

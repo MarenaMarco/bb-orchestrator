@@ -28,8 +28,18 @@ async function checkLeadMeters(page, shot) {
     Object.assign(additions[3], { title: "Metrics", summary: "Snapshot 2/12. Recall 91%." });
     Object.assign(additions[4], { title: "Mobile", stale: true, progress: base[1].progress });
     Object.assign(additions[5], { title: "Reports", progress: { percent: 100, count: "20 / 20" } });
-    Object.assign(additions[6], { title: "Worker" });
-    const child = { ...base[1], role: "thread", parent: "thr_10", id: "thr_child", title: "Worker run" };
+    Object.assign(additions[6], { title: "Search" });
+    Object.assign(additions[7], { title: "Import", active: true, progress: { percent: 0, count: "0 / 50" } });
+    Object.assign(additions[8], { title: "Release", summary: "See PR #42 and PR #56." });
+    const child = {
+      ...base[1],
+      role: "thread",
+      parent: "thr_10",
+      id: "thr_child",
+      title: "Indexing",
+      summary: "The indexer has processed 38 of 100 batches.",
+      progress: { percent: 38, count: "38 / 100 batches" },
+    };
     window.liveReceive({ kind: "board", data: [...base, ...additions, child] });
   };
   await page.evaluate(fixture);
@@ -63,7 +73,9 @@ async function checkLeadMeters(page, shot) {
   assert.equal(await task(7).locator(".unmeasured").count(), 1);
   assert.equal(await task(8).locator(".offline").count(), 1);
   assert.equal(await task(9).locator(".meter").getAttribute("aria-valuenow"), "100");
-  assert.equal(await task(10).locator(".meter").getAttribute("aria-valuenow"), "64");
+  assert.equal(await task(10).locator(".meter").getAttribute("aria-valuenow"), "38");
+  assert.equal(await task(11).locator(".meter").getAttribute("aria-valuenow"), "0");
+  assert.equal(await task(12).locator(".checks").count(), 0);
   assert.equal(await page.locator("#leads .unmeasured[aria-valuenow]").count(), 0);
   await shot("leadBars");
   await task(5).click();
@@ -74,6 +86,8 @@ async function checkLeadMeters(page, shot) {
   await page.evaluate(() => window.liveReceive({ kind: "board", error: true }));
   assert.equal(await page.locator("#leads .meter.offline").count(), 20);
   await page.evaluate(fixture);
+  assert.equal(await task(1).locator(".meter").getAttribute("aria-valuenow"), "64");
+  assert.equal(await task(6).locator(".checks").count(), 1);
   await page.evaluate(() => window.liveReceive({ kind: "github", error: true }));
   assert.equal(await task(6).locator(".checks").count(), 0);
   await page.evaluate(() => {
@@ -226,7 +240,11 @@ async function exercise(page) {
   const count = () => page.evaluate(() => window.testPosts.length);
   const shot = async (label) => {
     if (process.env.BB_TEST_SHOTS)
-      await page.screenshot({ path: path.join(process.env.BB_TEST_SHOTS, label + ".png") });
+      await page.screenshot({
+        path: path.join(process.env.BB_TEST_SHOTS, label + ".png"),
+        animations: "disabled",
+        caret: "hide",
+      });
   };
   await page.waitForSelector("#model:not(:disabled)");
   await page.waitForSelector("#history .comparison");
@@ -257,6 +275,7 @@ async function exercise(page) {
     [780, 610],
     [1080, 720],
     [1300, 850],
+    [1300, 924],
   ]) {
     await page.setViewportSize({ width, height });
     const overflow = await page.evaluate(() =>
