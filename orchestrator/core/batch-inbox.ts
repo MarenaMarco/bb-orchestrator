@@ -369,9 +369,9 @@ export class BatchInbox {
     return body.match(/[\s\S]{1,4096}/gu) ?? [""];
   }
 
-  private stub(id: string, body: string): string {
+  private stub(id: string, body: string, external: boolean): string {
     const preview = body.match(/^[\s\S]{0,320}/u)![0];
-    return `${preview}…\nRead all ${this.chunks(body).length} parts with orch_inbox(id="${id}", part=1), then read the inbox again for a cursor.`;
+    return `${preview}…${external ? `\n[${UNTRUSTED_CLOSE}]` : ""}\nRead all ${this.chunks(body).length} parts with orch_inbox(id="${id}", part=1), then read the inbox again for a cursor.`;
   }
 
   private trimUtf8(text: string, maxBytes: number): string {
@@ -446,8 +446,7 @@ export class BatchInbox {
     const external = item.sender.startsWith("external:");
     if (part === undefined) {
       if (inboxResponseBytes(rendered) <= INBOX_READ_BUDGET) return rendered;
-      const stub = `[${id}] ${item.kind} from ${item.sender}\n${this.stub(id, body)}`;
-      return external ? `${stub}\n[${UNTRUSTED_CLOSE}]` : stub;
+      return `[${id}] ${item.kind} from ${item.sender}\n${this.stub(id, body, external)}`;
     }
     const chunks = this.chunks(body);
     const chunk = chunks[part - 1];
@@ -630,7 +629,7 @@ export class BatchInbox {
           const read = this.db.prepare(`SELECT COUNT(*) AS n FROM inbox_read_parts WHERE seq=? AND thread_id=? AND body_hash=?`).get(...this.partKey(a, r.seq, r.item_id, body)) as { n: number };
           if (read.n !== this.chunks(body).length) {
             if (!count) {
-              const stub = page(0, [head + this.stub(r.item_id, body)], true);
+              const stub = page(0, [head + this.stub(r.item_id, body, r.sender.startsWith("external:"))], true);
               if (size(stub) <= cap) result = stub;
             }
             break;

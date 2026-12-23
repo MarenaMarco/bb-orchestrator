@@ -28,7 +28,7 @@
 // it falls back to the owning project's lead. The record keeps the claim clock and the held events, so a reload or a
 // change of owner neither loses a report nor delivers one twice.
 import { CODERABBIT } from "./review-queue.ts";
-import { quoteLines, safeLink, UNTRUSTED_CLOSE, UNTRUSTED_LABEL } from "./integration.ts";
+import { UNTRUSTED_CLOSE, UNTRUSTED_LABEL, oneLine, quoteLines, safeLink } from "./integration.ts";
 import { VERDICT_STATES, type FbCheck, type FbInline, type FbRead, type FbReview } from "./pr-feedback-read.ts";
 
 /** The code-review bot whose verdicts are forwarded, by login. The queue's own bot, plus its login without the suffix. */
@@ -139,9 +139,8 @@ export function parseRecord(json: string | null | undefined): FbRecord | null {
 }
 
 const prOf = (r: FbRead): FbPr => ({ url: r.url, number: r.number, title: r.title, repo: r.repo });
-const fold = (s: string) => s.replace(/\s+/g, " ").trim();
 /** A GitHub-authored value, quoted as a JSON string so no line of it can be read as the report's own text. */
-const q = (s: string): string => JSON.stringify(fold(s));
+const q = (s: string): string => JSON.stringify(oneLine(s));
 
 /** Each person's latest verdict, by login ignoring case: GitHub's own rule (a comment never clears one). */
 export function latestVerdicts(reviews: readonly FbReview[]): FbReview[] {

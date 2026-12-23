@@ -393,3 +393,22 @@ test("a long review keeps the untrusted header and closing delimiter on every in
   assert.ok(seen.length >= 2, "the review really was longer than one part");
   assert.ok(seen.at(-1)!.includes("END"), "and every byte of it is in the parts");
 });
+
+test("a review can't be acked as a go bound to a pull request", async () => {
+  const s = setup();
+  hold(s.e, s.worker);
+  await prFeedbackPass(s.e, io(() => reading()), { now: () => T0, log: () => {} });
+  const { id } = s.notices("thread:alpha:1")[0]!;
+  assert.throws(() => s.e.ack(s.worker, id, "done", null, { pr: URL7, when: "approved" }), /untrusted external mail/);
+});
+
+test("the digest's preview of a long review is closed before the Orchestrator's own words go on", async () => {
+  const s = setup();
+  hold(s.e, s.worker);
+  await prFeedbackPass(s.e, io(() => reading({ reviews: [{ ...reading().reviews[0]!, body: "long ".repeat(20_000) }] })), { now: () => T0, log: () => {} });
+  const { id } = s.notices("thread:alpha:1")[0]!;
+  for (const text of [s.e.batch.read(s.worker).text, s.e.readItem(s.worker, id)]) {
+    const close = text.indexOf(`\n[${UNTRUSTED_CLOSE}]\nRead all `);
+    assert.ok(text.includes(UNTRUSTED_LABEL) && close > text.indexOf(UNTRUSTED_LABEL), text);
+  }
+});

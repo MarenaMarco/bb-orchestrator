@@ -2449,7 +2449,7 @@ export class Engine {
           `${id}${direct === id ? "" : ` comes from ${direct}, which`} is ${this.owner.name}'s direct message, not an approval: it can't be bound to a PR. A merge, a production change or a public push needs its own card: file it and cite ${direct}. Ack ${id} without pr and when.`,
         );
       // imported mail approves nothing: "carry it out when the PR is green" would turn its words into a go
-      if (this.db.prepare(`SELECT 1 FROM external_mail WHERE item_id = ?`).get(id))
+      if (this.item(id)?.sender.startsWith("external:"))
         throw new EngineError("forbidden", `${id} is untrusted external mail, not an approval: it can't be bound to a PR. Ack it without pr and when`);
       const w = this.waitInput(wait);
       return tx(this.db, () => {
