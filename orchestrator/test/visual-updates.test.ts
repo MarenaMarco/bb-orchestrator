@@ -33,3 +33,15 @@ test("only actionable projects appear and an outstanding blocker wins", () => {
   a.status.blockers = ["Approval pending"];
   assert.deepEqual(updates([a], now).map(x => x.label), ["Blocked", "Run · 50%"]);
 });
+
+test("runner updates arrive while the lead is idle and heartbeats keep dismissals", () => {
+  const r = { id: "smoke-1", done: 7, total: 10, unit: "files", at: now, phase: "running" } as const;
+  const p = { ...project, lead: { ...project.lead!, status: "idle" } };
+  const [a] = updates([{ ...p, runs: [r] }], now);
+  assert.equal(a?.label, "Run · 70%");
+  const [b] = updates([{ ...p, runs: [{ ...r, at: now + 60000 }] }], now + 60000);
+  assert.equal(b?.key, a?.key);
+  const [c] = updates([{ ...p, runs: [{ ...r, phase: "failed" }] }], now);
+  assert.equal(c?.label, "Failed · 70%");
+  assert.notEqual(c?.key, a?.key);
+});

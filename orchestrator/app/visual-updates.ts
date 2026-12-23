@@ -1,3 +1,4 @@
+import { projectRuns } from "./run-count.ts";
 import type { Projects } from "../contract.ts";
 import { stripMarkdown } from "../core/owner.ts";
 import { isStale } from "../core/status.ts";
@@ -44,13 +45,14 @@ export function updates(projects: Projects, now: number): Update[] {
     const fresh = st && !isStale(st, now) && !s?.statusOutOfDate;
     const blocker = s?.blockers[0] ?? (fresh ? st.blockers[0] : null);
     if (blocker) add("Blocked", blocker, 1, st?.updatedAt ?? 0);
-    const update = st?.update;
-    if (fresh && update && !isStale({ updatedAt: update.updateAt }, now) && update.updateAt <= now + 60_000) {
-      const run = /^Run processed (\d{1,10})\/(\d{1,10}) (cases|units|jobs|batches)$/i.exec(update.at.trim());
-      if (run && Number(run[2]) > 0 && Number(run[1]) <= Number(run[2])) {
-        const percent = Math.floor(100 * Number(run[1]) / Number(run[2]));
-        add("Run · " + percent + "%", run[1] + " / " + run[2] + " " + run[3], 2, update.updateAt);
-      }
+    for (const run of projectRuns(p, now)) {
+      const name = run.runner?.id;
+      const label = run.label + " · " + run.percent;
+      const detail = name ? name + " · " + run.counts : run.counts;
+      const priority = run.runner?.phase === "failed" ? 1 : 2;
+      // A heartbeat renews freshness without undoing a dismissal.
+      rows.push({ slug: p.slug, at: run.at, label, detail, priority,
+        key: JSON.stringify([p.slug, label, name ?? run.at, detail]) });
     }
     if (p.mode === "scoping" || p.tasks?.length) add("Scoping", p.tasks?.[0]?.name || st?.goal || "Review scope", 3, st?.updatedAt ?? 0);
     for (const pr of p.prs ?? []) {

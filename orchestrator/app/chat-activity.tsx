@@ -1,3 +1,4 @@
+import { RunnerDetail } from "./runner-detail.tsx";
 import { useMinute } from "./status-bar.tsx";
 import { Button } from "./ui/button.tsx";
 import { useState, type ReactNode } from "react";
@@ -94,6 +95,7 @@ export function ChatActivity({ projects = [], onProject, children, width, thread
                 onChange={e => setSelected(e.target.value)}>
                 {active.map(p => <option key={p.slug} value={p.slug}>{name(p.slug)}</option>)}
               </select>
+              <RunnerDetail project={active.find(p => p.slug === project)} now={now} />
               <Button type="button" variant="ghost" size="xs" className="flex items-center gap-1 py-1" onClick={() => onProject?.(project)}>Project summary <ChevronRight size={14} /></Button>
               <Button type="button" variant="ghost" size="xs" className="h-auto justify-start rounded-md border p-2 text-left" aria-expanded={scope} onClick={() => setScope(!scope)}>Compare experiments {scope ? "−" : "+"}</Button>
               {scope ? <Compare key={project} slug={project} threadId={threadId} /> : null}
