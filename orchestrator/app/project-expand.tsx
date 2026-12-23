@@ -1,3 +1,4 @@
+import { ProjectBrief } from "./project-brief-view.tsx";
 import { sectionColor } from "./accent.ts";
 import { memo, useCallback, useMemo, useRef } from "react";
 import { useBbNavigate } from "@get-bb/plugin-sdk/app";
@@ -1083,6 +1084,7 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
         <WorkstreamGroupedList slug={project.slug} workstreams={workstreams} liveIds={liveWorkstreamIds} flowIds={flowWorkstreamIds} amberIds={amberWorkstreamIds} liveBarKeys={liveBarKeys} phone={phone} onInspectItem={onInspectItem} />
       )}
 
+      <ProjectBrief key={project.slug} project={project} now={now} />
       {needsFirst ? null : needsSection}
 
       <FoldSection
