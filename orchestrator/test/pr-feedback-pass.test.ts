@@ -453,3 +453,19 @@ for (const batchInbox of [true, false])
     await flush();
     assert.equal(told(), 1);
   });
+
+test("an archived lead or project gets no reads and no mail", async () => {
+  const s = setup();
+  s.e.watchAdd(s.cos, { to: "lead:alpha", pr: URL7, when: "merged", note: "merge it" });
+  const pass = (at: number, during = () => {}) =>
+    prFeedbackPass(s.e, { read: async () => (during(), { outcome: "available" as const, read: reading() }) }, { now: () => at, log: () => {}, graceMs: 0 });
+  await pass(T0, () => s.setStatus("T-la", "archived"));
+  assert.equal(s.notices().length, 0, "archived during the read: held, not mailed");
+  assert.deepEqual(s.e.feedbackTargets(), []);
+  s.setStatus("T-la", "idle");
+  assert.equal(s.e.feedbackTargets().length, 1);
+  hold(s.e, s.worker);
+  s.db.prepare(`INSERT OR IGNORE INTO projects (slug, created_at) VALUES ('alpha', 1)`).run();
+  s.db.prepare(`UPDATE projects SET archived_at = 1 WHERE slug = 'alpha'`).run();
+  assert.deepEqual(s.e.feedbackTargets(), []);
+});

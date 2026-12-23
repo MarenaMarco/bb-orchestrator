@@ -160,7 +160,7 @@ export async function prFeedbackPass(
   for (const [recipient, list] of groups) {
     // The owner may have retired while this pass read GitHub: its events go back to the hold, never to an address
     // nobody reads, and the next pass routes them again.
-    if (!engine.agentByAddress(recipient)) {
+    if (!engine.liveAt(recipient)) {
       for (const { url, group } of list) {
         const record = records.find((r) => r.url === url)?.record;
         if (record) record.pending = { since: record.claimSince ?? now(), events: mergeEvents([record.pending?.events ?? [], group.events]) };

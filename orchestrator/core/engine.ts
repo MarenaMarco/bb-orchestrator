@@ -6936,7 +6936,7 @@ export class Engine {
     const found = new Map<string, { url: string; projects: string[]; claims: Claim[] }>();
     const add = (raw: string | null, project: string | null) => {
       const url = raw ? prUrlKey(raw) : "";
-      if (!PR_URL_RE.test(url) || !project) return;
+      if (!PR_URL_RE.test(url) || !project || this.project(project)?.archivedAt) return;
       const key = prStateKey(url);
       const had = found.get(key);
       if (!had) {
@@ -6971,10 +6971,9 @@ export class Engine {
       const state = current.get(key)?.state;
       if (state === "closed" || state === "merged") continue;
       const [project, ...others] = t.projects;
-      const lead = this.agentByAddress(`lead:${project}`);
-      // only a live thread (an agent that still exists and is not retired) owns work on the pull request
+      const lead = this.liveAt(`lead:${project}`);
       const owners = t.claims
-        .filter((c) => this.agentByAddress(c.address)?.role === "thread")
+        .filter((c) => this.liveAt(c.address)?.role === "thread")
         .sort((a, b) => a.rank - b.rank);
       const worker = owners[0]?.address ?? null;
       if (!worker && !lead) continue;
