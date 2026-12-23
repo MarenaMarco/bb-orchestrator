@@ -67,7 +67,7 @@ async function pool<T, R>(items: readonly T[], n: number, f: (t: T) => Promise<R
  * name (a direct call) the read is made as asked.
  */
 const rulesByPass = new Map<string, Map<string, Promise<unknown>>>();
-function rulesForPass(pass: string | undefined, repo: string, base: string): Promise<unknown> {
+async function rulesForPass(pass: string | undefined, repo: string, base: string): Promise<unknown> {
   if (!pass) return gh(ghArgs.rules(repo, base));
   let cache = rulesByPass.get(pass);
   if (!cache) {
@@ -80,6 +80,7 @@ function rulesForPass(pass: string | undefined, repo: string, base: string): Pro
   if (!read) {
     read = gh(ghArgs.rules(repo, base));
     cache.set(key, read);
+    read.catch(() => cache.delete(key));
   }
   return read;
 }
@@ -151,7 +152,7 @@ export const prHandlers = {
       reviews: parseFeedbackReviews(flattenPages(reviewsRaw), WATCHED_BOTS),
       comments: parseFeedbackComments(flattenPages(commentsRaw)),
       checks: head === null ? null : parseFeedbackChecks(head, checkRuns, statuses, required),
-      requiredApprovals: required.complete ? Math.max(parseRequired(rulesRaw) ?? 0, context?.legacy?.approvals ?? 0) : null,
+      requiredApprovals: required.complete && context?.legacy?.approvals != null ? Math.max(parseRequired(rulesRaw) ?? 0, context.legacy.approvals) : null,
     });
   },
   "prs.pathways": async ({ url }: { url: string }): Promise<BbPrReading> => {

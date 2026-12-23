@@ -392,3 +392,42 @@ test("turned off while the plugin was not running: the next start clears the fac
   assert.equal((h.db.prepare(`SELECT COUNT(*) AS n FROM pr_feedback`).get() as { n: number }).n, 0);
   assert.equal((h.db.prepare(`SELECT state FROM items WHERE body = 'a report'`).get() as { state: string }).state, "closed");
 });
+
+test("classic branch protection that asks for no approvals still reports a failing required check", async () => {
+  const i = install();
+  i.seed();
+  process.env.GH_LOG = i.env.GH_LOG;
+  process.env.GH_FIXTURES = i.env.GH_FIXTURES;
+  const path = process.env.PATH;
+  process.env.PATH = i.env.PATH;
+  try {
+    const api = apiFixture({ conclusion: "failure" }) as Record<string, any>;
+    api["repos/o/r/rules/branches/main"] = [];
+    api.threads.data.repository.pullRequest.baseRef = { branchProtectionRule: { requiresStatusChecks: true, requiredStatusCheckContexts: ["Test"], requiresApprovingReviews: false, requiredApprovingReviewCount: null } };
+    i.setFixtures({ api });
+    const h = await i.load({ feedback: true });
+    await i.feedback(h, () => reports(h.db).length > 0, 5_000);
+    assert.match(reports(h.db)[0]!.body, /required checks are failing: "Test"/);
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
+test("a base branch whose rules can't be asked for leaves the checks unknown and still reports the review", async () => {
+  const i = install();
+  i.seed();
+  process.env.GH_LOG = i.env.GH_LOG;
+  process.env.GH_FIXTURES = i.env.GH_FIXTURES;
+  const path = process.env.PATH;
+  process.env.PATH = i.env.PATH;
+  try {
+    const api = apiFixture({ review: "bound the retry" }) as Record<string, any>;
+    api[restPr(7)].base.ref = "release+1";
+    i.setFixtures({ api });
+    const h = await i.load({ feedback: true });
+    await i.feedback(h, () => reports(h.db).length > 0, 5_000);
+    assert.match(reports(h.db)[0]!.body, /> bound the retry/);
+  } finally {
+    process.env.PATH = path;
+  }
+});

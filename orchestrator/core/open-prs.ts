@@ -129,7 +129,7 @@ export const ghArgs = {
             baseRefName
             reviewDecision
             commits(last: 1) { nodes { commit { oid committedDate } } }
-            baseRef { branchProtectionRule { requiredStatusCheckContexts requiredApprovingReviewCount } }
+            baseRef { branchProtectionRule { requiresStatusChecks requiredStatusCheckContexts requiresApprovingReviews requiredApprovingReviewCount } }
             reviewThreads(first: 100) {
               pageInfo { hasNextPage }
               nodes { isResolved comments(first: 1) { nodes { url } } }

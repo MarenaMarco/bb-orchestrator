@@ -390,3 +390,11 @@ test("no line break a reader may honour lets GitHub's text start a line of its o
     assert.deepEqual(lines.filter((l) => l.startsWith("[orchestrator]")), [], `escaped with ${JSON.stringify(br)}`);
   }
 });
+
+test("classic branch protection: what it doesn't require is none, and what GitHub leaves out is unknown", () => {
+  const legacy = (rule: unknown) => parseFeedbackContext({ data: { repository: { pullRequest: { headRefOid: HEAD, baseRefName: "main", baseRef: { branchProtectionRule: rule } } } } }, HEAD, "main")!.legacy;
+  assert.deepEqual(legacy({ requiresStatusChecks: true, requiredStatusCheckContexts: ["Test"], requiresApprovingReviews: false, requiredApprovingReviewCount: null }), { required: ["Test"], approvals: 0 });
+  assert.deepEqual(legacy({ requiresStatusChecks: false, requiredStatusCheckContexts: null, requiresApprovingReviews: true, requiredApprovingReviewCount: 2 }), { required: [], approvals: 2 });
+  assert.deepEqual(legacy({ requiresStatusChecks: true, requiredStatusCheckContexts: ["Test"], requiresApprovingReviews: true, requiredApprovingReviewCount: null }), { required: ["Test"], approvals: null });
+  assert.equal(legacy({ requiresStatusChecks: true, requiredStatusCheckContexts: null, requiresApprovingReviews: false, requiredApprovingReviewCount: null }), null);
+});

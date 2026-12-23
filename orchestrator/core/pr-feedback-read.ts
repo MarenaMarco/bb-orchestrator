@@ -284,12 +284,11 @@ export function parseFeedbackContext(data: unknown, head: string | null, base: s
   const date = commit?.oid === head && typeof commit.committedDate === "string" ? Date.parse(commit.committedDate) : NaN;
   const ref = recordAt(pr, "baseRef");
   const protection = recordAt(ref, "branchProtectionRule");
-  const contexts = protection?.requiredStatusCheckContexts;
-  const legacy = ref?.branchProtectionRule === null
+  const contexts = protection?.requiresStatusChecks === false ? [] : protection?.requiredStatusCheckContexts;
+  const approvals = protection?.requiresApprovingReviews === false ? 0 : num(protection?.requiredApprovingReviewCount);
+  const legacy: { required: string[]; approvals: number | null } | null = ref?.branchProtectionRule === null
     ? { required: [], approvals: 0 }
-    : Array.isArray(contexts) && contexts.every((c) => typeof c === "string") && typeof protection?.requiredApprovingReviewCount === "number"
-      ? { required: contexts as string[], approvals: protection.requiredApprovingReviewCount }
-      : null;
+    : Array.isArray(contexts) && contexts.every((c) => typeof c === "string") ? { required: contexts, approvals } : null;
   return { threads, legacy, reviewDecision: text(pr.reviewDecision), headCommittedAt: Number.isFinite(date) ? date : null };
 }
 
