@@ -1,3 +1,4 @@
+import { LeadStrip } from "./lead-strip.tsx";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { rpcContract, type Board, type FeedMsg } from "../contract.ts";
@@ -90,48 +91,51 @@ export function CosReplies({ agents, refetchAll, trailing }: { agents: Board["ag
   const fold = useFoldPresence(open, foldRef);
 
   if (items.length === 0) {
-    if (!trailing) return null;
-    return <div className="flex shrink-0 items-center justify-end px-3 pt-1">{trailing}</div>;
+    return <><LeadStrip />{trailing ? <div className="flex shrink-0 items-center justify-end px-3 pt-1">{trailing}</div> : null}</>;
   }
 
-  const preview = latestReply ? latestReply.text : latestOwner ? `You: ${latestOwner.text}` : null;
+  const pending = items.filter((entry) => entry.kind === "owner" && entry.msg && entry.msg.state !== "answered");
+  const preview = pending.length ? "Awaiting reply (" + pending.length + ") · " + pending.at(-1)!.msg!.text : latestReply ? latestReply.text : latestOwner ? `You: ${latestOwner.text}` : null;
 
   return (
-    <section className="shrink-0 border-b bg-background" aria-label="Tracked CoS replies" data-cos-replies="">
-      <div className="mx-auto flex w-full max-w-[760px] min-w-0 items-center gap-1 px-2">
-        <Button
-          type="button"
-          variant="ghost"
-          className="h-auto min-h-10 min-w-0 flex-1 justify-start gap-2 rounded-none px-2 py-2 text-left font-normal [@media(pointer:coarse)]:min-h-11"
-          aria-expanded={open}
-          data-cos-replies-toggle=""
-          onClick={() => setOpen((v) => !v)}
-        >
-          <ChevronRight className="size-4 shrink-0 text-muted-foreground" data-fold-chevron="" data-open={open ? "true" : "false"} aria-hidden />
-          <span className="shrink-0 text-sm font-medium">CoS replies</span>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{items.length}</span>
-          {!open && preview ? (
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" data-cos-replies-preview="">
-              {preview}
-            </span>
-          ) : null}
-        </Button>
-        {trailing ? <div className="flex shrink-0 items-center">{trailing}</div> : null}
-      </div>
-      {fold.mounted ? (
-        <div ref={foldRef} className="orch-fold-grid" data-fold-state={fold.phase}>
-          <div className="orch-fold-inner">
-            <div className="max-h-[42vh] overflow-x-hidden overflow-y-auto pb-4 pt-1" role="log" aria-label="Tracked messages and CoS replies" data-cos-replies-log="">
-              <div className="mx-auto flex max-w-[760px] flex-col gap-3 px-4">
-                {q.data?.more && earliest !== null ? <OlderEntries before={earliest} now={now} faces={faces} cosTitle={cosTitle} after={after} /> : null}
-                {items.map((e) => (
-                  <EntryRow key={e.msg!.id} e={e} now={now} faces={faces} cosTitle={cosTitle} after={after} />
-                ))}
+    <>
+      <LeadStrip />
+      <section className="shrink-0 border-b bg-background" aria-label="Tracked CoS replies" data-cos-replies="">
+        <div className="mx-auto flex w-full max-w-[760px] min-w-0 items-center gap-1 px-2">
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-auto min-h-10 min-w-0 flex-1 justify-start gap-2 rounded-none px-2 py-2 text-left font-normal [@media(pointer:coarse)]:min-h-11"
+            aria-expanded={open}
+            data-cos-replies-toggle=""
+            onClick={() => setOpen((v) => !v)}
+          >
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" data-fold-chevron="" data-open={open ? "true" : "false"} aria-hidden />
+            <span className="shrink-0 text-sm font-medium">CoS replies</span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{items.length}</span>
+            {!open && preview ? (
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" data-cos-replies-preview="">
+                {preview}
+              </span>
+            ) : null}
+          </Button>
+          {trailing ? <div className="flex shrink-0 items-center">{trailing}</div> : null}
+        </div>
+        {fold.mounted ? (
+          <div ref={foldRef} className="orch-fold-grid" data-fold-state={fold.phase}>
+            <div className="orch-fold-inner">
+              <div className="max-h-[42vh] overflow-x-hidden overflow-y-auto pb-4 pt-1" role="log" aria-label="Tracked messages and CoS replies" data-cos-replies-log="">
+                <div className="mx-auto flex max-w-[760px] flex-col gap-3 px-4">
+                  {q.data?.more && earliest !== null ? <OlderEntries before={earliest} now={now} faces={faces} cosTitle={cosTitle} after={after} /> : null}
+                  {items.map((e) => (
+                    <EntryRow key={e.msg!.id} e={e} now={now} faces={faces} cosTitle={cosTitle} after={after} />
+                  ))}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      ) : null}
-    </section>
+        ) : null}
+      </section>
+    </>
   );
 }
