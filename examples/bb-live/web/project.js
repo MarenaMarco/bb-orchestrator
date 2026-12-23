@@ -82,22 +82,29 @@ function collectUpdates() {
       );
     if (r.role === "cos" || r.stale) continue;
     const p = reported(r);
-    const recent = Date.now() - Number(r.updated) < 86400000;
-    if (!r.pending && r.facts?.block && (!global || recent || r.active)) {
-      add(r, "wait", 3, "Waiting", compact(r, "block"), r.facts.block);
+    const recent = Date.now() - Math.max(r.updated || 0, p?.updated || 0, r.plan?.updated || 0) < 86400000;
+    const wait = waitingFor(r);
+    if (!r.pending && wait && (!global || recent || r.active)) {
+      add(r, "wait", 3, "Waiting", wait, wait);
     }
     if (p && (!global || recent || r.active)) {
       const done = p.percent === 100;
       add(
         r,
         "run",
-        r.active ? 1 : 3,
-        done ? "Run complete" : r.active ? "Run progress" : "Last reported",
+        r.active || (p === r.checkpoint && !done) ? 1 : 3,
+        done
+          ? "Run complete"
+          : p === r.checkpoint
+            ? "Run checkpoint"
+            : r.active
+              ? "Run progress"
+              : "Last reported",
         p.count,
         done ? "complete" : "progress",
         { progress: p },
       );
-    } else if (r.active) {
+    } else if (r.active && !runCheckpoint(owner(r))) {
       const plan = !syncFailed && r.plan && !r.plan.held && !oldPlan(r.plan) ? r.plan : null;
       const current = plan?.steps.find((step) => step.state === "current");
       add(r, "work", 2, "In progress", current?.title || runningText(r), "active", { plan });
@@ -262,12 +269,13 @@ function projectSignals(t, rows) {
   for (const r of rows) {
     const prefix = r === t ? "" : name(r) + " · ";
     if (r.pending) blocks.push(note("alert", "Needs your input", prefix + pendingText(r), "warn"));
-    if (!r.stale && r.facts?.block)
-      blocks.push(note("clock", "Waiting", prefix + compact(r, "block"), "warn"));
+    const wait = waitingFor(r);
+    if (!r.stale && wait) blocks.push(note("clock", "Waiting", prefix + wait, "warn"));
   }
   if (!blocks.length && rows.some((r) => r.stale))
     blocks.push(note("clock", "Status unavailable", "Some updates could not be refreshed.", "quiet"));
-  if (t.facts?.next) blocks.push(note("next", "Next step", compact(t, "next"), "blue"));
+  if (t.facts?.next && !(runCheckpoint(t)?.updated >= t.updated))
+    blocks.push(note("next", "Next step", compact(t, "next"), "blue"));
   const requests = rows.flatMap((r) => sessions.get(r.id)?.awaiting || []);
   for (const q of requests) blocks.push(note("pin", "Awaiting reply", shortText(q.text), "blue"));
   return blocks.length ? '<div class="notes">' + blocks.join("") + "</div>" : "";
@@ -332,9 +340,11 @@ function runRow(t) {
   const status = p
     ? p.percent === 100
       ? "Completed"
-      : t.active
-        ? "Run progress"
-        : "Last reported progress"
+      : p === t.checkpoint
+        ? "Run checkpoint"
+        : t.active
+          ? "Run progress"
+          : "Last reported progress"
     : "Active thread";
   return (
     '<div class="runRow">' +
@@ -358,31 +368,27 @@ function runRow(t) {
 function projectContent(t) {
   const subs = children(t).sort((a, b) => Number(b.active) - Number(a.active) || b.updated - a.updated);
   const rows = [t, ...subs];
-  const runs = rows.filter((r) => reported(r) || (r.active && !r.plan));
+  const checkpoint = runCheckpoint(t);
+  const runs = rows.filter((r) => reported(r) || (!checkpoint && r.active && !r.plan));
   const open = rows.filter((r) => r.active);
   const links = referenced(rows);
   const reports = extras.reports?.data?.filter((x) => x.address === t.address) || [];
   const memo = recaps.get(t.id);
   const priority = rows.some((r) => r.pending)
     ? "Needs your input"
-    : rows.some((r) => r.facts?.block)
+    : rows.some(waitingFor)
       ? "Waiting"
-      : open.length
+      : open.length || rows.some((r) => runCheckpoint(r)?.percent < 100)
         ? "In progress"
         : t.stale
           ? "Unavailable"
           : "Idle";
   const color =
-    priority === "In progress"
-      ? "ok"
-      : priority === "Idle" || priority === "Unavailable"
-        ? "muted"
-        : "warn";
+    priority === "In progress" ? "ok" : priority === "Idle" || priority === "Unavailable" ? "muted" : "warn";
   const latest = shortText(t.summary, 300);
   const previous = (memo?.items || []).filter((x) => shortText(x, 300) !== latest);
   const lead = compact(t, "result") || latest;
-  const alreadyShown =
-    !!lead && [t.facts?.block, t.facts?.next].some((s) => s && shortText(s, 300) === lead);
+  const alreadyShown = !!lead && [t.facts?.block, t.facts?.next].some((s) => s && shortText(s, 300) === lead);
   const hasAI = briefs.get(t.id)?.source === t.summary && Object.keys(briefs.get(t.id)?.data || {}).length;
   const parts = [];
   parts.push(
@@ -394,12 +400,7 @@ function projectContent(t) {
         small("Project summary · " + stamp(t.updated)) +
         "</div>" +
         spacer +
-        button(
-          "chat",
-          icon("chat", 16) + (t.role === "lead" ? "Chat with lead" : "Open chat"),
-          "talk",
-          t.id,
-        ),
+        button("chat", icon("chat", 16) + (t.role === "lead" ? "Chat with lead" : "Open chat"), "talk", t.id),
       "projectTop",
     ),
   );
@@ -425,7 +426,9 @@ function projectContent(t) {
       "projectState",
     ),
   );
-  if (!alreadyShown)
+  const runCards = runs.length ? '<section class="runs">' + runs.map(runRow).join("") + "</section>" : "";
+  if (checkpoint) parts.push(runCards);
+  if (!alreadyShown && !(checkpoint?.updated >= t.updated))
     parts.push(
       '<p class="leadLine">' +
         h(
@@ -446,7 +449,7 @@ function projectContent(t) {
     const info = leadProgress(t);
     parts.push('<div class="leadProgress">' + small(info.note) + info.bar + "</div>");
   }
-  if (runs.length) parts.push('<section class="runs">' + runs.map(runRow).join("") + "</section>");
+  if (!checkpoint && runs.length) parts.push(runCards);
   if (links.length)
     parts.push(
       "<h2>Linked work</h2>" +

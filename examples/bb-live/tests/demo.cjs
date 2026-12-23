@@ -19,8 +19,15 @@ const demoFile = process.argv[2] || path.join(__dirname, "../build/simulation.ht
     const click = (q) => p.locator(q).first().click();
     await click("#pauseDemo");
     assert.equal(await p.locator("#pauseDemo").innerText(), "Resume");
+    const first = await p.evaluate(() => board.find((row) => row.id === "sim1"));
     await click("#advance");
     assert.equal(await p.locator(".runDial").first().innerText(), "82%");
+    const next = await p.evaluate(() => board.find((row) => row.id === "sim1"));
+    assert.equal(first.checkpoint.percent, 64);
+    assert.equal(next.checkpoint.percent, 82);
+    assert.equal(next.updated, first.updated);
+    assert.equal(next.active, false);
+    assert.deepEqual(next.plan, first.plan);
     await click("#advance");
     await p.locator(".score").first().waitFor();
     await click("#resetDemo");

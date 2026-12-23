@@ -93,6 +93,21 @@ def project_plan(status):
     if all(s["state"] == "skipped" for s in items):
         return None
     plan = dict(steps=items, updated=updated)
+    # Use explicit dependencies even when a lead did not mention them in chat.
+    # Never copy a reference or the contents of a decision into the board.
+    waits = status.get("waits") or [status.get("waitingOn")]
+    if isinstance(waits, list):
+        labels = []
+        for wait in waits[:3]:
+            if not isinstance(wait, dict) or wait.get("kind") not in (
+                "external", "owner", "quota", "deploy", "qa", "colleague", "lead",
+            ):
+                continue
+            label = wait.get("label")
+            if isinstance(label, str) and label.strip():
+                labels.append(redact(label.strip())[:80])
+        if labels:
+            plan["wait"] = " · ".join(dict.fromkeys(labels))
     # BB retains the last update card even when the steps change. Never give an
     # old job counter a new timestamp. Only accept the skill's explicit format.
     update = status.get("update")
@@ -286,6 +301,43 @@ class Workspace:
         self.lock = threading.Lock()
         self.seen = set()
         self.busy = set()
+        self.checkpoint_loader = None
+
+    def checkpoints(self, rows):
+        """Optional local reader. Only validated, time-stamped integer counters enter the UI."""
+        if self.checkpoint_loader is None:
+            return {}
+        try:
+            # Supply a snapshot. The reader runs alongside the excerpt refresh.
+            samples = self.checkpoint_loader({tid: dict(row) for tid, row in rows.items()})
+        except Exception:
+            # A failed optional feed must not suppress the ordinary plan.
+            return {}
+        if not isinstance(samples, dict):
+            return {}
+
+        result = {}
+        now = time.time() * 1000
+        for tid, sample in samples.items():
+            if not isinstance(sample, dict) or rows.get(tid, {}).get("role") != "lead":
+                continue
+            done, total, when = (sample.get(k) for k in ("done", "total", "at"))
+            if not all(type(v) is int for v in (done, total, when)):
+                continue
+            if not 0 <= done <= total <= 10**9 or not total:
+                continue
+            if not -60_000 <= now - when < 7_200_000:
+                continue
+            source = sample.get("source")
+            if not isinstance(source, str) or not source.strip():
+                continue
+            result[tid] = dict(
+                percent=done * 100 // total,
+                count=f"{done:,} / {total:,} units",
+                source=redact(source.strip())[:120],
+                updated=when,
+            )
+        return result
 
     def discover(self):
         rows = board_rows(run("orchestrator", "status"))
@@ -373,12 +425,15 @@ class Workspace:
 
         with ThreadPoolExecutor(3) as pool:
             plans = pool.submit(project_plans, rows)
+            checkpoints = pool.submit(self.checkpoints, rows)
             targets = [
                 r
                 for r in rows.values()
                 if r["role"] == "lead" or r["active"] or r["pending"]
             ]
             results = list(pool.map(enrich, targets))
+            for tid, value in checkpoints.result().items():
+                rows[tid]["checkpoint"] = value
             for tid, plan in plans.result().items():
                 rows[tid]["plan"] = plan
             for r, detail in zip(targets, results):

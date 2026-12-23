@@ -71,6 +71,10 @@ class Reading(unittest.TestCase):
             with self.subTest(msg=msg):
                 self.assertIsNone(progress(msg))
 
+    def test_completed_review_is_not_a_next_step(self):
+        self.assertNotIn("next", signals("Controllati 30 casi, poi altri 20."))
+        self.assertIn("next", signals("Poi controllerò i risultati."))
+
     def test_observations(self):
         self.assertEqual(
             set(signals("Build ready. Blocked on the database. I’ll retry.")),

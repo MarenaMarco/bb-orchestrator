@@ -2,7 +2,7 @@
 
 BB Live is an optional macOS companion for an existing BB Orchestrator workspace. It opens in the Chief of Staff conversation. Check a project's progress, see what needs your input, and return to your draft without switching threads. Choose **Chat with lead** when you want to talk to the project lead.
 
-The example lives outside the plugin build and needs no changes to a BB installation.
+BB Live 3.4 lives outside the plugin build and needs no changes to a BB installation.
 
 ![A workspace with 20 leads showing reported run counts, a current step, CI results, and leads waiting for input](docs/leadBars.png)
 
@@ -29,6 +29,29 @@ An active run with a measured count takes priority in the sidebar. The plan stay
 
 The optional [bb-lead-progress skill](skills/bb-lead-progress/SKILL.md) gives project leads a shared convention for publishing verified milestones via `orch_status`. To use it, add the skill directory under the BB user's `skills/` directory on the BB server and check `bb skill list`. BB Live itself only reads plans. It never installs skills, wakes leads or requests status messages. An idle project retains the last plan until its lead publishes another update.
 
+To make this guidance visible across projects, an owner can add a **Practice** under **Orchestrator → Settings → Rules**. Choose only **practice**, leave **Project** empty for all projects, and record the source. For example, use the following wording.
+
+> Project leads only. Use bb-lead-progress on start, resume, worker reports, checkpoints, blockers and completion. Publish verified changes via orch_status. Keep step IDs and waits. For measured runs use update.at “Run processed N/M cases”. No estimates, extra messages or wakeups.
+
+A Practice gives leads guidance during their normal work. It grants no approval authority and cannot guarantee that a model invokes a skill. BB Live reads explicit dependencies such as external access, quota and QA from the plan even when the chat is quiet. A pending approval still needs an answer in BB.
+
+### Read progress directly from a runner
+
+A trusted local adapter can report a count on each refresh even when the lead is idle. A fresh runner checkpoint takes priority in the sidebar, chat and project summary. The plan remains visible underneath. Here the runner has processed **820 of 1,000 units** and the lead has finished **two of four milestones**.
+
+![An independent run at 82% with two of four project milestones complete](docs/checkpoint.png)
+
+The standard build needs no adapter. To supply one, package a local `extras.py` next to `main.py` in the bundle's Resources directory before signing. Its optional `get_checkpoints(rows)` function receives a snapshot keyed by BB thread ID. Return a dictionary keyed by the current lead thread ID. Each entry uses this shape.
+
+| Field | Value |
+| --- | --- |
+| `done` | Integer number of completed units, including zero |
+| `total` | Integer total for the same run, from 1 to 1,000,000,000 |
+| `at` | Original checkpoint time in Unix milliseconds |
+| `source` | Short, non-sensitive description of the runner and run |
+
+Read only trusted sources, bind each run to the intended project, and use bounded I/O timeouts. Keep dry runs separate. Use cumulative counters across restarts and check the runner's completion marker before reporting a final count. Return an empty dictionary when a run no longer applies. A checkpoint at least two hours old, over one minute in the future or outside the valid count range is ignored. A held plan suppresses its checkpoint. A partial refresh retains the previous value for the same lead until the full snapshot arrives.
+
 ### Follow projects from the Chief of Staff conversation
 
 Each Chief of Staff reply has a project tag. Select a tag to inspect the summary without changing the recipient or draft. A reply can link to multiple leads. BB Live matches names, project addresses and unique references to PRs and tickets in the current board. Unmatched references stay as plain text. **General** means there is no clear project match. These are local, text-based associations.
@@ -39,7 +62,7 @@ The chat highlights measured runs and pending decisions. Hide one card or collap
 
 From this directory, run `node demo/build.cjs` and open `build/simulation.html` in a browser. The file embeds the same chat UI with 20 fictional projects. It needs no BB session or API key. Replies are scripted and the simulation has no native bridge, Python worker or network access. Reload to discard local changes.
 
-- Select **Next event** to advance a run from 64% to 82%. Select it again to compare three sets of results.
+- Select **Next event** to advance the Evaluation runner from 64% to 82% while its lead stays idle. Select it again to compare three sets of results.
 - Open **Evaluation**, choose **Chat with lead** and click **Try 200 cases each**. Check the draft, then click **Send** to see the revised sample and budget.
 - Tell the Chief of Staff “Use the mobile QA slot” to clear the pending decision. **Reset** restores the starting state.
 
@@ -79,7 +102,7 @@ Before submitting, the worker checks the recipient against Orchestrator, validat
 
 - The Swift host loads bundled HTML in WebKit. The Python worker uses the CLI and communicates over pipes. It refreshes the project list roughly every 30 seconds and the visible conversation every 10 seconds, with background reads for pending replies. A failed read can leave cached information on screen.
 - This is a text conversation view. It reads recent User and Assistant entries from BB's minimal log. Use BB for attachments, full event history, approvals and provider changes. Message filtering is best effort. Treat the window as private.
-- Run percentages come from explicit counts or percentages in the latest output or a fresh, matching `Run processed N/M cases` checkpoint on the status card. They can be stale. Open the project summary to check the source excerpt. CI bars require one matching pull request with check counts from the optional feed. Steps and CI results stay separate from run percentages.
+- Run percentages come from a trusted runner checkpoint, explicit counts or percentages in the latest output, or a fresh, matching `Run processed N/M cases` checkpoint on the status card. They can be stale. Open the project summary to check the source excerpt. CI bars require one matching pull request with check counts from the optional feed. Steps and CI results stay separate from run percentages.
 - Local rules handle English and Italian updates. When Apple Foundation Models is available, it can shorten extracted fields on device. Inspect the excerpt before acting on a summary. Messages stay in their original language.
 - The example runs with BB alone. Optional ticket, pull request and historical report panels appear only with a separately packaged, trusted local feed adapter. No personal configuration, credentials or external account adapters are bundled.
 

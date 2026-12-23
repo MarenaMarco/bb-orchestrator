@@ -119,6 +119,16 @@ async function checkPlanRefresh(page, shot) {
       data[3].title = "Experiment review";
       data[3].summary = "The comparison table is ready for review.";
       data[3].plan = structuredClone(plan);
+      if (mode === "waiting" || mode === "sample" || mode === "expired") {
+        data[3].plan.wait = "Confirm access";
+        if (mode !== "waiting")
+          data[3].checkpoint = {
+            updated: Date.now() - (mode === "expired" ? 7200100 : 0),
+            percent: 82,
+            count: "820 / 1,000 units",
+            source: "Evaluation runner · Retry comparison",
+          };
+      }
       if (mode === "next") {
         data[3].plan.steps[1].state = "done";
         data[3].plan.steps[4].state = "current";
@@ -149,6 +159,21 @@ async function checkPlanRefresh(page, shot) {
   assert.equal(await steps.locator("li").count(), 5);
   assert.equal(await steps.locator(".skipped").count(), 1);
   await shot("plan");
+  await refresh("waiting");
+  assert.match(await task(3).innerText(), /Waiting/);
+  assert.match(await page.locator("#overview").innerText(), /Confirm access/);
+  await refresh("sample");
+  assert.match(await task(3).innerText(), /82%/);
+  assert.doesNotMatch(await page.locator("#overview").innerText(), /Confirm access/);
+  assert.match(await page.locator("#overview .runRow").innerText(), /820 \/ 1,000 units/);
+  assert.match(await page.locator("#overview .projectPlan").innerText(), /2\/4 steps done/);
+  await shot("checkpoint");
+  await refresh("partial");
+  assert.match(await task(3).innerText(), /82%/);
+  await refresh("expired");
+  assert.match(await task(3).innerText(), /Waiting/);
+  assert.equal(await page.locator("#overview .runRow").count(), 0);
+  await refresh("first");
   await refresh("partial");
   assert.match(await task(3).innerText(), /2\/4/);
   await refresh("next");

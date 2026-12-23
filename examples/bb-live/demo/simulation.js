@@ -49,7 +49,7 @@ const demo = (() => {
     parent: i ? "sim0" : "none",
     summary,
     provider: i === 3 ? "codex" : "claude-code",
-    active: [1, 2, 4].includes(i),
+    active: [2, 4].includes(i),
     state: "idle",
     updated: now - i * 22000,
     facts: {},
@@ -72,6 +72,16 @@ const demo = (() => {
     "ddscn",
   );
   const record = (row, n, total) => {
+    // Evaluation uses a separate runner. The lead stays idle throughout.
+    if (row === run) {
+      row.checkpoint = {
+        updated: Date.now(),
+        percent: Math.floor((100 * n) / total),
+        count: n + " / " + total.toLocaleString("en-US") + " units",
+        source: "Evaluation runner · Retry comparison",
+      };
+      return;
+    }
     if (row.progress) row.updated = Date.now();
     row.progress = {
       percent: Math.floor((100 * n) / total),
@@ -268,10 +278,12 @@ const demo = (() => {
       rows.find((r) => r.id === id);
     if (project === chief)
       return review.pending
-        ? "Release needs your decision on the mobile preview. Evaluation is at " + run.progress.percent + "%."
-        : "Evaluation is at " + run.progress.percent + "%. Release is waiting for mobile QA.";
+        ? "Release needs your decision on the mobile preview. Evaluation is at " +
+            run.checkpoint.percent +
+            "%."
+        : "Evaluation is at " + run.checkpoint.percent + "%. Release is waiting for mobile QA.";
     return (
-      project.title + " · " + project.summary + (project.progress ? " " + project.progress.count + "." : "")
+      project.title + " · " + project.summary + (reported(project) ? " " + reported(project).count + "." : "")
     );
   }
   function postMessage(packet) {

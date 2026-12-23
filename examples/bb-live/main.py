@@ -80,7 +80,9 @@ def main():
     if Path(__file__).with_name("extras.py").exists():
         import extras
 
-        extras.start(emit, stopped)
+        ws.checkpoint_loader = getattr(extras, "get_checkpoints", None)
+        if hasattr(extras, "start"):
+            extras.start(emit, stopped)
     while not stopped.is_set():
         start = time.monotonic()
         refresh.clear()

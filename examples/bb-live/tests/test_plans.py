@@ -1,4 +1,5 @@
 import json
+import time
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -95,3 +96,61 @@ class Plans(unittest.TestCase):
         run.assert_called_with(
             "plugin", "rpc", "call", "orchestrator", "projects", "--json", timeout=10
         )
+
+    def test_external_wait_uses_only_public_label(self):
+        self.status["waitingOn"] = dict(kind="external", label="Waiting for QA", ref="private")
+        self.assertEqual(project_plan(self.status)["wait"], "Waiting for QA")
+        self.status["waits"] = [
+            dict(kind="thread", label="Routine report"),
+            dict(kind="quota", label="Token: hidden"),
+            dict(kind="qa", label="Preview needed"),
+        ]
+        result = project_plan(self.status)
+        self.assertEqual(result["wait"], "Token [redacted] · Preview needed")
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_checkpoint_is_fresh_scoped_and_requires_exact_counts(self):
+        now = int(time.time() * 1000)
+        ws = Workspace()
+        for n, percent in ((0, 0), (640, 64), (1000, 100)):
+            sample = dict(done=n, total=1000, at=now, source="Job checkpoint")
+            ws.checkpoint_loader = lambda rows: {"thr_1": sample, "other": sample}
+            result = ws.checkpoints(self.rows)
+            self.assertEqual(set(result), {"thr_1"})
+            self.assertEqual(result["thr_1"]["percent"], percent)
+        for bad in (dict(done=True), dict(done=1001), dict(total=0), dict(done=-1),
+                    dict(at=now-7200001), dict(at=now+65000)):
+            ws.checkpoint_loader = lambda rows: {"thr_1": {**sample, **bad}}
+            self.assertEqual(ws.checkpoints(self.rows), {})
+        ws.checkpoint_loader = lambda rows: 1 / 0
+        self.assertEqual(ws.checkpoints(self.rows), {})
+
+    def test_bad_record_does_not_hide_other_leads(self):
+        ws = Workspace()
+        good = dict(done=820, total=1000, at=int(time.time() * 1000), source="Counter")
+        rows = {**self.rows, "bad": dict(role="lead"), "worker": dict(role="thread")}
+        for bad in [None, {}, {**good, "source": ["invalid"]}]:
+            ws.checkpoint_loader = lambda _: {"thr_1": good, "bad": bad, "worker": good}
+            self.assertEqual(set(ws.checkpoints(rows)), {"thr_1"})
+
+    @patch("bb.project_plans")
+    def test_runner_progress_without_a_new_message(self, plans):
+        ws = Workspace()
+        ws.discover = lambda: {"thr_1": dict(self.row)}
+        ws.excerpt = lambda row: {}
+        plans.return_value = {"thr_1": project_plan(self.status)}
+        samples = iter([640, 820, None])
+
+        def load(rows):
+            n = next(samples)
+            if n is None:
+                return {}
+            sample = dict(done=n, total=1000, at=int(time.time() * 1000), source="Counter")
+            return {"thr_1": sample}
+
+        ws.checkpoint_loader = load
+        for expected in (64, 82, None):
+            row = ws.board(lambda snapshot: None)[0]
+            self.assertEqual(row.get("checkpoint", {}).get("percent"), expected)
+            self.assertEqual(row["updated"], self.row["updated"])
+            self.assertEqual(row["plan"], plans.return_value["thr_1"])

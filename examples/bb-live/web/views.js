@@ -120,7 +120,21 @@ function children(t) {
   return board.filter((c) => c.parent === t.id);
 }
 const oldPlan = (plan) => Date.now() - plan.updated > 2 * 60 * 60 * 1000;
+function runCheckpoint(t) {
+  const p = t.checkpoint;
+  if (!p || oldPlan(p) || t.plan?.held || syncFailed) return null;
+  return p;
+}
+function waitingFor(t) {
+  const p = runCheckpoint(t);
+  const plan = t.plan;
+  if (plan?.wait && !plan.held && !oldPlan(plan) && (!p || plan.updated > p.updated)) return plan.wait;
+  if (p && p.updated >= t.updated) return "";
+  return t.facts?.block || "";
+}
 function reported(t) {
+  const checkpoint = runCheckpoint(t);
+  if (checkpoint) return checkpoint;
   const plan = t.plan;
   if (plan?.run && !plan.held && !oldPlan(plan) && (!t.progress || plan.updated >= t.updated))
     return plan.run;
@@ -128,7 +142,7 @@ function reported(t) {
   return !t.stale && Number.isFinite(n) && n >= 0 && n <= 100 ? t.progress : null;
 }
 function isBusy(t) {
-  return t.active || children(t).some((c) => c.active);
+  return t.active || runCheckpoint(t)?.percent < 100 || children(t).some((c) => c.active);
 }
 function lastSeen(updated) {
   if (!updated) return "—";
@@ -237,9 +251,9 @@ function checksMeter(t) {
 function leadProgress(t) {
   const subs = children(t);
   const live = [t, ...subs].filter((r) => r.active).sort((a, b) => b.updated - a.updated);
-  const hot = live.length > 0;
+  const hot = live.length > 0 || runCheckpoint(t)?.percent < 100;
   const input = t.pending || t.decisions || subs.some((c) => c.pending);
-  const waiting = input || [t, ...live].some((r) => !r.stale && r.facts?.block);
+  const waiting = input || [t, ...live].some((r) => !r.stale && waitingFor(r));
   const missing = syncFailed || t.stale;
   const rest = { error: "Error", stopped: "Stopped", paused: "Paused" };
   const state = syncFailed
@@ -264,9 +278,9 @@ function leadProgress(t) {
     bar: '<div class="meter unmeasured ' + mode + '" aria-hidden="true"></div>',
   };
   if (syncFailed) return fallback;
-  const row = live.find(reported) || (!hot ? t : null);
+  const row = runCheckpoint(t) ? t : live.find(reported) || (!hot ? t : null);
   const p = row && reported(row);
-  if (t.plan && !(p && (row.active || p === t.plan.run))) {
+  if (t.plan && !(p && (row.active || p === t.plan.run || p === t.checkpoint))) {
     const plan = planMeter(t.plan);
     return {
       ...fallback,
@@ -277,7 +291,7 @@ function leadProgress(t) {
   }
   if (missing && !p) return fallback;
   if (p) {
-    const label = waiting ? state : row.active ? "Run" : "Last count";
+    const label = waiting ? state : p === row.checkpoint ? "Checkpoint" : row.active ? "Run" : "Last count";
     return {
       ...fallback,
       label,
@@ -344,7 +358,7 @@ function navigation() {
 }
 function flash(t) {
   const p = reported(t);
-  const block = t.facts?.block;
+  const block = waitingFor(t);
   const label =
     t.pending || t.decisions
       ? "Needs your input"
@@ -357,7 +371,7 @@ function flash(t) {
     ? t.decisions + " open in BB · Needs you"
     : t.pending
       ? pendingText(t)
-      : block || t.facts?.next || t.facts?.result || t.summary || t.title;
+      : block || runCheckpoint(t)?.count || t.facts?.next || t.facts?.result || t.summary || t.title;
   return button(
     "project",
     line(
@@ -432,7 +446,7 @@ function rail() {
     "Needs attention",
     [
       ...(chief?.decisions || chief?.pending ? [chief] : []),
-      ...watched.filter((t) => t.pending || t.facts?.block),
+      ...watched.filter((t) => t.pending || waitingFor(t)),
     ],
     flash,
     "No blockers reported.",
@@ -445,14 +459,7 @@ function rail() {
     "No active threads or recent counts.",
   );
   if (extras.reports) {
-    section(
-      "reports",
-      "Run history",
-      extras.reports.data || [],
-      reportItem,
-      "No published reports.",
-      false,
-    );
+    section("reports", "Run history", extras.reports.data || [], reportItem, "No published reports.", false);
     if (extras.reports.error) groups.push(small("Run history · Could not refresh"));
   }
   for (const [key, label] of [
@@ -598,8 +605,7 @@ function usageView(s) {
         '<div class="fact"><b>' +
           h(n) +
           "</b>" +
-          (rows ||
-            small(v.status === "unauthenticated" ? "Usage not authenticated" : "No quota reported")) +
+          (rows || small(v.status === "unauthenticated" ? "Usage not authenticated" : "No quota reported")) +
           "</div>",
       );
     }

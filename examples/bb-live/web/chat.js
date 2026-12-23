@@ -279,8 +279,7 @@ function appended(before, after) {
   const same = (a, b) => a.role === b.role && a.text === b.text;
   for (let end = after.length; end > 0; end--) {
     const size = Math.min(before.length, end);
-    if (size && before.slice(-size).every((v, k) => same(v, after[end - size + k])))
-      return after.slice(end);
+    if (size && before.slice(-size).every((v, k) => same(v, after[end - size + k]))) return after.slice(end);
   }
   return after;
 }
@@ -365,6 +364,8 @@ function receive(x) {
         for (const row of x.data) {
           const old = board.find((t) => t.id === row.id);
           if (old?.plan && row.address === old.address && row.role === "lead") row.plan = old.plan;
+          if (old?.checkpoint && row.address === old.address && row.role === "lead")
+            row.checkpoint = old.checkpoint;
           if (row.pending && old?.pending && row.updated === old.updated) row.questions = old.questions;
         }
       }
@@ -373,15 +374,7 @@ function receive(x) {
       // and must not clear links or mask a subsequent reassignment.
       if (!x.partial && current()?.role === "cos") {
         const signature = JSON.stringify(
-          board.map((r) => [
-            r.id,
-            r.address,
-            r.parent,
-            r.role,
-            r.title,
-            r.stale,
-            workRefs(r.summary || ""),
-          ]),
+          board.map((r) => [r.id, r.address, r.parent, r.role, r.title, r.stale, workRefs(r.summary || "")]),
         );
         if (signature !== lastTagSources) drawHistory();
         lastTagSources = signature;
@@ -414,7 +407,7 @@ function receive(x) {
               (kind === "input" && !r.pending) ||
               (kind === "work" && !r.active) ||
               (kind === "decision" && !r.decisions) ||
-              (kind === "wait" && !r.facts?.block)))
+              (kind === "wait" && !waitingFor(r))))
         )
           dismissed.delete(key);
       }

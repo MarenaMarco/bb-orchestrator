@@ -67,7 +67,7 @@ def signals(message):
         ):
             facts["block"] = text[:340]
         elif match(
-            r"\b(?:next(?: step)?\s*[:,]|i['’]ll|we['’]ll|will retry|prossimo passo|poi |riprender\w+|verificher\w+|rilancer\w+)"
+            r"\b(?:next(?: step)?\s*[:,]|i['’]ll|we['’]ll|will retry|prossimo passo|poi (?:farò|faremo|passer|controll|verifich|eseguir)|riprender\w+|verificher\w+|rilancer\w+)"
         ):
             facts["next"] = text[:340]
         elif match(
