@@ -1,10 +1,12 @@
 # BB Live
 
-An optional macOS companion for an existing BB Orchestrator workspace. Open directly into the Chief of Staff conversation, or select a project to read its current summary. Direct chat is one explicit action away. The example lives outside the plugin build and needs no changes to a BB installation.
+BB Live is an optional macOS companion for an existing BB Orchestrator workspace. It opens in the Chief of Staff conversation. Check a project's progress, see what needs your input, and return to your draft without switching threads. Choose **Chat with lead** when you want to talk to the project lead.
+
+The example lives outside the plugin build and needs no changes to a BB installation.
 
 ![An experiment comparison with two dismissible updates above the composer](docs/inline.png)
 
-*Screenshots use the synthetic workspace in the browser test.*
+*All four screenshots use the browser test's synthetic workspace. Its sample tickets and pull requests illustrate optional feeds. The example runs with BB alone.*
 
 ## Run locally
 
@@ -24,7 +26,7 @@ The executable forwards `BB_SERVER_URL` if your CLI uses it. Launch from the sam
 - Select a project name, status or update card to inspect its summary. Review the latest result, next step, pending inputs, child threads and any referenced work. Expand earlier updates for context. **Back to chat** or Escape returns to your previous draft. **Chat with lead** explicitly opens the project's existing BB conversation.
 - Up to two update cards appear below the conversation. The Chief of Staff sees cross-project signals. A lead's conversation shows that project and its threads. **All updates** reveals additional items. Use × to hide an individual signal in this session. **Restore** brings hidden items back. **Hide all** keeps updates collapsed across launches until you click **Show updates**.
 - **Needs your input** comes from pending interactions or the Orchestrator decision count. Waiting on a dependency is labeled separately. Use BB for protected forms and approvals.
-- Toggle **Activity** to check other projects alongside the current thread. The desktop layout remembers the panel state. Click **Usage** for thread context and any limits reported by the provider.
+- Toggle [**Activity**](docs/activity.png) to check other projects alongside the current thread. The desktop layout remembers the panel state. Click **Usage** for thread context and any limits reported by the provider.
 - Compare experiments in chat using a Markdown table with outer pipes. Code blocks and table contents are inert.
 - Click the model name to search the current host's catalog. Only the existing thread's provider can run a message. The other tabs are previews. Reasoning and Fast mode appear when supported.
 
