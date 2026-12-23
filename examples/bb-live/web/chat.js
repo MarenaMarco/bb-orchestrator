@@ -125,7 +125,7 @@ function composer() {
     (s.settings?.providers.find((p) => p.id === t.provider)?.name || t.provider || "BB") +
     " · " +
     (s.choice?.tier === "fast" ? "Fast mode · " : "") +
-    "Only Send posts to BB";
+    "Enter to send · Shift+Enter for a new line";
 }
 function reviewButton() {
   const b = document.createElement("button");
@@ -492,8 +492,8 @@ $("draft").oninput = () => {
   $("draft").style.height = $("draft").scrollHeight + "px";
   composer();
 };
-// No key, form submit, page refresh or automated event can enter this path.
-$("send").onclick = (e) => {
+// Both gestures must pass the same recipient, model and delivery checks.
+function sendDraft(e) {
   const s = state();
   if (
     inspecting ||
@@ -518,6 +518,16 @@ $("send").onclick = (e) => {
   s.notice = "";
   request("send", { text: s.draft, nonce, provider: s.settings.provider, ...s.choice });
   composer();
+}
+$("send").onclick = sendDraft;
+$("draft").onkeydown = (e) => {
+  if (e.key !== "Enter" || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
+    return;
+  // WebKit can report 229 when Enter confirms a composition candidate.
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  if (e.repeat || !$("picker").hidden || !$("shade").hidden || $("sheet").open) return;
+  sendDraft(e);
 };
 $("query").oninput = () => models(state());
 $("shade").onclick = () => {

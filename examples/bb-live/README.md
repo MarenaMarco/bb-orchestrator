@@ -2,7 +2,20 @@
 
 BB Live is an optional macOS companion for an existing BB Orchestrator workspace. It opens in the Chief of Staff conversation. Check a project's progress, see what needs your input, and return to your draft without switching threads. Choose **Chat with lead** when you want to talk to the project lead.
 
-BB Live 3.4 lives outside the plugin build and needs no changes to a BB installation.
+BB Live 3.4 runs alongside BB. Installing or updating Orchestrator leaves your usual workspace unchanged. Keep using BB for attachments, approvals, provider changes and full history.
+
+## Quick start
+
+From a local checkout on macOS, run either command at the repository root.
+
+| Goal | Command |
+| --- | --- |
+| [Explore offline](#try-it-offline) with Node.js and sample projects | `node examples/bb-live/demo/build.cjs && open examples/bb-live/build/simulation.html` |
+| [Open your existing workspace](#run-locally) with macOS 26+, Swift, Python 3.10+ and an authenticated BB CLI | `bash examples/bb-live/build.sh && examples/bb-live/build/BB-Live.app/Contents/MacOS/BB-Live` |
+
+The offline demo uses scripted replies. **In the live app, Enter or Send posts a real message and can start paid work.** Shift+Enter adds a line break.
+
+For later launches, open `examples/bb-live/build/BB-Live.app` from Finder or pin it to the Dock. If you use `BB_SERVER_URL`, launch the executable from the same configured shell instead. Quit BB Live to go back to BB at any time. Save any drafts first. Messages already sent remain in BB.
 
 ![A workspace with 20 leads showing reported run counts, a current step, CI results, and leads waiting for input](docs/leadBars.png)
 
@@ -56,7 +69,7 @@ Read only trusted sources, bind each run to the intended project, and use bounde
 
 Each Chief of Staff reply has a project tag. Select a tag to inspect the summary without changing the recipient or draft. A reply can link to multiple leads. BB Live matches names, project addresses and unique references to PRs and tickets in the current board. Unmatched references stay as plain text. **General** means there is no clear project match. These are local, text-based associations.
 
-The chat highlights measured runs and pending decisions. Hide one card or collapse the update strip to read uninterrupted. For side-by-side experiments, post a Markdown table with an **Experiment** column, an equal numeric **Cases** count on each row, and optional **Budget** and **Recall** columns. BB Live adds a shortcut to draft a smaller experiment and draws bars beside measured scores. The shortcut preserves any existing draft. Sending still requires a click on **Send**.
+The chat highlights measured runs and pending decisions. Hide one card or collapse the update strip to read uninterrupted. For side-by-side experiments, post a Markdown table with an **Experiment** column, an equal numeric **Cases** count on each row, and optional **Budget** and **Recall** columns. BB Live adds a shortcut to draft a smaller experiment and draws bars beside measured scores. The shortcut preserves any existing draft. Review the text, then press **Enter** or click **Send**.
 
 ## Try it offline
 
@@ -79,7 +92,7 @@ bash build.sh
 ./build/BB-Live.app/Contents/MacOS/BB-Live
 ```
 
-The executable forwards `BB_SERVER_URL` if your CLI uses it. Launch from the same shell in that case. Otherwise you can open the app from Finder. The app does not register a plugin, listen on a port or install a background service. Quit with ⌘Q.
+If the workspace is unavailable, check that BB is running and that the status command works in the same shell. Launch the executable there and use **Refresh** to retry. The app does not register a plugin, listen on a port or install a background service. Quit with ⌘Q.
 
 ## Try it
 
@@ -94,7 +107,7 @@ The executable forwards `BB_SERVER_URL` if your CLI uses it. Launch from the sam
 
 ![Model picker showing provider tabs, search, reasoning and Fast mode](docs/picker.png)
 
-**Send posts to the real BB thread and can start paid work.** Return in the text area inserts a line break. Changing a selection or switching threads does not submit anything. The client keeps separate drafts and choices in memory for each thread. Each submission includes the selected model and applicable execution options. BB controls how options are retained and how a busy thread processes queued work.
+**Pressing Enter in the message field or clicking Send posts to the real BB thread and can start paid work.** Use **Shift+Enter** to insert a line break. Changing a selection or switching threads does not submit anything. The client keeps separate drafts and choices in memory for each thread. Each submission includes the selected model and applicable execution options. BB controls how options are retained and how a busy thread processes queued work.
 
 Before submitting, the worker checks the recipient against Orchestrator, validates the current thread and matches the selection to the host catalog. The text goes to `bb thread tell` on stdin with queue mode. An ambiguous response locks the draft until you check the thread. There is no automatic retry. An accepted request stays pinned while the app waits for a matching message and a subsequent reply. This is a text-based heuristic within the current session.
 

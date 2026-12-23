@@ -492,6 +492,16 @@ async function exercise(page) {
   await click("#monitor");
   await talk("thr_1");
   await page.waitForSelector("#model:not(:disabled)");
+  const draft = page.locator("#draft");
+  assert.match(await page.locator("#destination").innerText(), /Enter to send · Shift\+Enter/);
+  await draft.focus();
+  await page.keyboard.down("Enter");
+  assert.equal(await draft.inputValue(), "");
+  // Holding Enter must not submit text that becomes available on a repeat.
+  await draft.fill("Which experiment should we try first?");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.equal(await count(), 0);
   await click("#model");
   assert.equal(await page.locator("#providers button").count(), 6);
   assert.equal(await page.locator("#efforts button").count(), 6);
@@ -500,6 +510,8 @@ async function exercise(page) {
   await page.getByText(/Browse only/).waitFor();
   await click(action("provider", "claude-code"));
   await page.locator("#query").fill("sonnet");
+  await page.locator("#query").press("Enter");
+  assert.equal(await count(), 0);
   assert.equal(await page.locator("#options button").count(), 2);
   await click(action("model", "test1"));
   assert.equal(await page.locator("#speed button").count(), 0);
@@ -508,10 +520,13 @@ async function exercise(page) {
   await click(action("effort", "xhigh"));
   await click(action("fast"));
   await page.keyboard.press("Escape");
-  await page.locator("#draft").fill("Line one");
-  await page.locator("#draft").press("Enter");
+  await draft.fill("Line one");
+  await draft.press("Shift+Enter");
   await page.keyboard.insertText("Line two");
+  await draft.dispatchEvent("keydown", { key: "Enter", bubbles: true });
   await page.evaluate(() => document.getElementById("send").click());
+  assert.equal(await draft.inputValue(), "Line one\nLine two");
+  assert.equal(await count(), 0);
   await click(action("chat", "thr_0"));
   await page.waitForSelector("#model:not(:disabled)");
   assert.equal(await page.locator("#draft").inputValue(), "");
@@ -524,7 +539,8 @@ async function exercise(page) {
   await shot("usage");
   await click(action("close"));
   assert.equal(await count(), 0);
-  await click("#send");
+  await draft.press("Enter");
+  await draft.press("Enter");
   assert.equal(await count(), 1);
   assert(await page.locator("#send").isDisabled());
   const p = await page.evaluate(() => window.testPosts[0]);
@@ -534,6 +550,8 @@ async function exercise(page) {
   );
   await page.evaluate((p) => window.liveReceive({ ...p, data: { state: "unknown" } }), p);
   assert(await page.locator("#send").isDisabled());
+  await draft.press("Enter");
+  assert.equal(await count(), 1);
   assert((await page.locator("#draft").inputValue()).includes("Line one"));
   await click(action("review"));
   await click("#send");
@@ -611,6 +629,8 @@ async function exercise(page) {
   await page.locator("#draft").fill("Stay offline");
   await page.evaluate(() => window.liveOffline());
   assert(await page.locator("#send").isDisabled());
+  await draft.press("Enter");
+  assert.equal(await draft.inputValue(), "Stay offline");
   assert.equal(await count(), 2);
   assert.deepEqual(errors, []);
 }

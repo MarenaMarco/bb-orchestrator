@@ -66,7 +66,7 @@ const demoFile = process.argv[2] || path.join(__dirname, "../build/simulation.ht
     await click(".person[data-value=sim0]");
     await p.waitForSelector('#updates .openUpdate[data-value="sim3"]');
     await p.fill("#draft", "Use the mobile QA slot");
-    await click("#send");
+    await p.locator("#draft").press("Enter");
     await p.waitForFunction(() => document.querySelector("#history").innerText.includes("Mobile QA is next"));
     assert.equal(await p.locator('#updates .openUpdate[data-value="sim3"]').count(), 0);
     assert.equal(await p.evaluate(() => localStorage.length), 0);

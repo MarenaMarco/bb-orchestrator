@@ -11,7 +11,7 @@ const source = Array.from(file("index.html").matchAll(/<script src="([\w.]+\.js)
 const js = (read(path.join(__dirname, "simulation.js"), "utf8") + "\n" + source + "\ndemo.boot();")
   .replace("const bridge = window.webkit?.messageHandlers?.live;", "const bridge = demo;")
   .replaceAll("localStorage.", "demoStorage.")
-  .replace("Only Send posts to BB", "Simulation · Local only")
+  .replace("Enter to send", "Simulation · Enter to send locally")
   .replace("Accepted by BB.", "Simulated locally.")
   .replace("Queued in BB.", "Queued locally.")
   .replace(

@@ -5,7 +5,7 @@
 <key>CFBundleExecutable</key><string>BB-Live</string>
 <key>CFBundleIdentifier</key><string>local.bb.live.chat</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>CFBundleShortVersionString</key><string>3.4</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
