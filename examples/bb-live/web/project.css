@@ -240,6 +240,12 @@
   gap: 10px;
   margin: 18px 0;
 }
+.leadProgress {
+  margin: 18px 0;
+}
+.leadProgress .meter {
+  height: 6px;
+}
 .runRow {
   background: #1a2421;
   border: 1px solid #2c433a;

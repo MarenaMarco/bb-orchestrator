@@ -370,7 +370,10 @@ function receive(x) {
         if (!state().pending.history) requestHistory();
         drawPins();
       }
-    } else $("sync").textContent = "Offline";
+    } else {
+      $("sync").textContent = "Offline";
+      navigation();
+    }
     if (!syncFailed && !snapshotPending) {
       // Only retire dismissals after a complete, successful snapshot.
       for (const key of dismissed.keys()) {
@@ -395,6 +398,7 @@ function receive(x) {
   }
   if (["github", "linear", "reports"].includes(x.kind)) {
     extras[x.kind] = x.error ? { ...extras[x.kind], error: true } : x;
+    if (x.kind === "github") navigation();
     rail();
     drawUpdates();
     renderProject();
@@ -450,6 +454,7 @@ window.liveBrief = (id, source, data) => {
 };
 window.liveOffline = () => {
   syncFailed = true;
+  navigation();
   for (const s of sessions.values()) {
     if (s.pending.send) sent(s, { data: { state: "unknown" } });
     s.pending = {};

@@ -121,11 +121,8 @@ function children(t) {
   return board.filter((c) => c.parent === t.id);
 }
 function reported(t) {
-  return t.stale ? null : t.progress;
-}
-function activity(t) {
-  const sub = children(t).filter((c) => c.active);
-  return sub.find(reported) || t;
+  const n = t.progress?.percent;
+  return !t.stale && Number.isFinite(n) && n >= 0 && n <= 100 ? t.progress : null;
 }
 function isBusy(t) {
   return t.active || children(t).some((c) => c.active);
@@ -139,30 +136,130 @@ function lastSeen(updated) {
   if (min < 10080) return Math.floor(min / 1440) + "d ago";
   return new Date(updated).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
+// A stage is a position, not a completion percentage. Highlight the current
+// segment separately and ignore proposals, scores, dates and bare fractions.
+function stageMeter(text) {
+  const match = (text || "")
+    .replace(/\*\*/g, "")
+    .match(
+      /(?:^|[\n.!?]\s*|\b(?:currently (?:at|on)|is (?:at|on)|siamo (?:al|alla)|è (?:al|alla))\s+)(step|phase|fase|passo)\s+(\d{1,2})\s*(?:of|su|di|\/)\s*(\d{1,2})(?![\d%])/i,
+    );
+  if (!match) return null;
+  const [, unit, a, b] = match,
+    at = Number(a),
+    total = Number(b);
+  if (at < 1 || at > total || total > 24) return null;
+  const label = /phase|fase/i.test(unit) ? "Phase" : "Step";
+  const segments = Array.from(
+    { length: total },
+    (_, i) => '<i class="' + (i + 1 === at ? "current" : i + 1 < at ? "past" : "") + '"></i>',
+  ).join("");
+  return {
+    label,
+    value: at + "/" + total,
+    note: label + " " + at + " of " + total,
+    bar: '<div class="meter stages" aria-hidden="true">' + segments + "</div>",
+  };
+}
+// Only a single linked PR with an up-to-date check rollup can supply a CI bar.
+function checksMeter(t) {
+  if (extras.github?.error || !extras.github?.data?.length) return null;
+  const prs = referenced([t]).filter((x) => x.number);
+  if (prs.length !== 1) return null;
+  const { number, total, passed, failed, skip } = prs[0];
+  if (![total, passed, failed, skip].every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
+  const finished = passed + failed + skip;
+  if (!total || finished > total) return null;
+  const mark = (kind, n) =>
+    n ? '<i class="' + kind + '" style="width:' + (100 * n) / total + '%"></i>' : "";
+  return {
+    label: "CI · #" + number,
+    value: finished + "/" + total,
+    note:
+      "PR #" +
+      number +
+      " · " +
+      finished +
+      " of " +
+      total +
+      " checks finished · " +
+      passed +
+      " passed · " +
+      failed +
+      " failed · " +
+      skip +
+      " skipped",
+    bar:
+      '<div class="meter checks" aria-hidden="true">' +
+      mark("passed", passed) +
+      mark("failed", failed) +
+      mark("skip", skip) +
+      "</div>",
+  };
+}
+function leadProgress(t) {
+  const subs = children(t);
+  const live = [t, ...subs].filter((r) => r.active).sort((a, b) => b.updated - a.updated);
+  const hot = live.length > 0;
+  const input = t.pending || t.decisions || subs.some((c) => c.pending);
+  const waiting = input || [t, ...live].some((r) => !r.stale && r.facts?.block);
+  const missing = syncFailed || t.stale;
+  const rest = { error: "Error", stopped: "Stopped", paused: "Paused" };
+  const state = syncFailed
+    ? "Offline"
+    : input
+      ? "Needs input"
+      : t.stale
+        ? "Unavailable"
+        : waiting
+          ? "Waiting"
+          : hot
+            ? "Active"
+            : rest[t.state] || "Idle";
+  const mode = missing ? "offline" : waiting ? "waiting" : hot ? "working" : "idle";
+  const fallback = {
+    hot,
+    attention: waiting,
+    label: state,
+    value: "",
+    tone: mode,
+    note: state + (missing ? " · Refresh to check progress" : " · No progress count reported"),
+    bar: '<div class="meter unmeasured ' + mode + '" aria-hidden="true"></div>',
+  };
+  if (missing) return fallback;
+  const row = live.find(reported) || (!hot ? t : null);
+  const p = row && reported(row);
+  if (p) {
+    const label = waiting ? state : row.active ? "Run" : "Last count";
+    return {
+      ...fallback,
+      label,
+      value: p.percent + "%",
+      tone: "measured",
+      note: name(row) + " · " + label + " · " + p.percent + "% · " + p.count,
+      bar: meter(p.percent),
+    };
+  }
+  const source = hot ? live.find((r) => !r.stale && r.summary) : t;
+  const metric = source && (stageMeter(source.summary) || checksMeter(source));
+  if (!metric) return fallback;
+  return {
+    ...fallback,
+    ...metric,
+    tone: "measured",
+    label: waiting
+      ? state + " · " + (metric.label.startsWith("CI") ? "CI" : metric.label)
+      : metric.label,
+    note: (source.id !== t.id ? name(source) + " · " : "") + state + " · " + metric.note,
+  };
+}
 function lead(t) {
-  const hot = isBusy(t),
-    row = activity(t),
-    p = reported(row);
-  const input = t.pending || t.decisions || (t.role === "lead" && children(t).some((c) => c.pending));
-  const attention = input || t.facts?.block;
-  const status = input
-    ? "Needs input"
-    : t.stale
-      ? "Unavailable"
-      : attention
-        ? "Waiting"
-        : hot
-          ? "Active"
-          : t.state === "error"
-            ? "Error"
-            : t.state === "idle"
-              ? "Idle"
-              : t.state;
+  const { hot, attention, label, value, tone, note, bar } = leadProgress(t);
   const statusLine =
     '<span class="clip">' +
-    h(p && !attention ? (hot ? "Run" : "Last count") : status) +
+    h(label) +
     "</span>" +
-    (p ? '<span class="ok digits">' + p.percent + "%</span>" : small(lastSeen(t.updated)));
+    (value ? '<span class="digits">' + h(value) + "</span>" : small(lastSeen(t.updated)));
   const title = '<span class="title" title="' + h(name(t)) + '">' + h(name(t)) + "</span>";
   return (
     '<div class="contact ' +
@@ -181,10 +278,10 @@ function lead(t) {
       ? ""
       : button(
           "project",
-          line(statusLine) + (p ? meter(p.percent) : ""),
-          "task " + (attention ? "warn" : ""),
+          line(statusLine) + bar,
+          "task " + tone + (attention ? " warn" : ""),
           t.id,
-          'aria-label="Summary for ' + h(name(t)) + '"',
+          'aria-label="Summary for ' + h(name(t)) + " · " + h(note) + '" title="' + h(note) + '"',
         )) +
     "</div>"
   );

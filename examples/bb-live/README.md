@@ -23,6 +23,7 @@ The executable forwards `BB_SERVER_URL` if your CLI uses it. Launch from the sam
 
 ## Try it
 
+- Every lead has a progress bar. A solid fill shows the latest reported run percentage. A segmented bar highlights the current step in blue. A bar labeled **CI** counts finished checks for a single linked pull request, including skipped checks. Hover over the bar for the breakdown. When no count is available, green stripes indicate activity, amber stripes indicate a wait, and a gray track indicates inactivity. A dashed track means the data is unavailable.
 - Select a project name, status or update card to inspect its summary. Review the latest result, next step, pending inputs, child threads and any referenced work. Expand earlier updates for context. **Back to chat** or Escape returns to your previous draft. **Chat with lead** explicitly opens the project's existing BB conversation.
 - Up to two update cards appear below the conversation. The Chief of Staff sees cross-project signals. A lead's conversation shows that project and its threads. **All updates** reveals additional items. Use × to hide an individual signal in this session. **Restore** brings hidden items back. **Hide all** keeps updates collapsed across launches until you click **Show updates**.
 - **Needs your input** comes from pending interactions or the Orchestrator decision count. Waiting on a dependency is labeled separately. Use BB for protected forms and approvals.

@@ -6,6 +6,82 @@ const { chromium } = require(
   process.env.PLAYWRIGHT_CORE || "../../../orchestrator/node_modules/playwright-core",
 );
 
+async function checkLeadMeters(page, shot) {
+  const task = (id) => page.locator('#leads .task[data-value="thr_' + id + '"]');
+  const bars = page.locator("#leads .task .meter");
+  assert.equal(await bars.count(), 3);
+  assert.equal(await page.locator("#home .meter").count(), 0);
+  assert.equal(await task(1).locator(".meter").getAttribute("aria-valuenow"), "64");
+  assert.equal(await task(2).locator(".waiting").count(), 1);
+  assert.equal(await task(3).locator(".idle").count(), 1);
+  const fixture = () => {
+    const base = window.testBoard;
+    const additions = Array.from({ length: 17 }, (_, i) => ({
+      ...base[3],
+      id: "thr_" + (i + 4),
+      title: "Project " + (i + 4),
+      updated: Date.now() - (i + 4) * 60000,
+    }));
+    Object.assign(additions[0], { active: true, title: "Build" });
+    Object.assign(additions[1], { title: "Rollout", summary: "The project is on step 3 of 4." });
+    Object.assign(additions[2], { title: "API", summary: "See PR #56." });
+    Object.assign(additions[3], { title: "Metrics", summary: "Snapshot 2/12. Recall 91%." });
+    Object.assign(additions[4], { title: "Mobile", stale: true, progress: base[1].progress });
+    Object.assign(additions[5], { title: "Reports", progress: { percent: 100, count: "20 / 20" } });
+    Object.assign(additions[6], { title: "Worker" });
+    const child = { ...base[1], role: "thread", parent: "thr_10", id: "thr_child", title: "Worker run" };
+    window.liveReceive({ kind: "board", data: [...base, ...additions, child] });
+  };
+  await page.evaluate(fixture);
+  await page.evaluate(() => {
+    window.savedGitHub = extras.github;
+    window.liveReceive({
+      kind: "github",
+      data: [
+        ...extras.github.data,
+        {
+          number: 56,
+          title: "API",
+          passed: 5,
+          failed: 1,
+          skip: 2,
+          total: 12,
+          url: "https://github.com/example/demo/pull/56",
+        },
+      ],
+    });
+  });
+  assert.equal(await bars.count(), 20);
+  assert(
+    await bars.evaluateAll((nodes) => nodes.every((el) => el.offsetWidth > 80 && el.offsetHeight >= 4)),
+  );
+  assert.equal(await task(4).locator(".working").count(), 1);
+  assert.equal(await task(5).locator(".stages .current").count(), 1);
+  assert.equal(await task(5).locator(".stages i").count(), 4);
+  assert.match(await task(6).innerText(), /8\/12/);
+  assert.equal(await task(6).locator(".failed").count(), 1);
+  assert.equal(await task(7).locator(".unmeasured").count(), 1);
+  assert.equal(await task(8).locator(".offline").count(), 1);
+  assert.equal(await task(9).locator(".meter").getAttribute("aria-valuenow"), "100");
+  assert.equal(await task(10).locator(".meter").getAttribute("aria-valuenow"), "64");
+  assert.equal(await page.locator("#leads .unmeasured[aria-valuenow]").count(), 0);
+  await shot("leadBars");
+  await task(5).click();
+  assert.equal(await page.locator("#overview .stages .current").count(), 1);
+  await task(6).click();
+  assert.match(await page.locator("#overview .leadProgress").innerText(), /8 of 12 checks finished/);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.liveReceive({ kind: "board", error: true }));
+  assert.equal(await page.locator("#leads .meter.offline").count(), 20);
+  await page.evaluate(fixture);
+  await page.evaluate(() => window.liveReceive({ kind: "github", error: true }));
+  assert.equal(await task(6).locator(".checks").count(), 0);
+  await page.evaluate(() => {
+    window.liveReceive(window.savedGitHub);
+    window.liveReceive({ kind: "board", data: window.testBoard });
+  });
+}
+
 async function exercise(page) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -162,6 +238,7 @@ async function exercise(page) {
   };
   assert.equal(await page.locator("#updates .update").count(), 2);
   await shot("inline");
+  await checkLeadMeters(page, shot);
   await page.locator("#draft").fill("Preserve this draft");
   await click('#updates .openUpdate[data-value="thr_1"]');
   await page.waitForSelector("#project .talk");
@@ -356,7 +433,7 @@ async function exercise(page) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
-    await exercise(await browser.newPage({ viewport: { width: 1300, height: 850 } }));
+    await exercise(await browser.newPage({ viewport: { width: 1300, height: 924 } }));
     console.log("Chat tests passed. All deliveries were mocked.");
   } finally {
     await browser.close();

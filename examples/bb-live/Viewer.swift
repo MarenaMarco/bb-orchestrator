@@ -270,6 +270,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             const click=a=>document.querySelector('[data-action="'+a+'"]').click()
             const len=q=>document.querySelectorAll(q).length
             if(!len('.msg')||!len('#leads .person'))throw new Error('Missing messages or leads')
+            const meters = document.querySelectorAll('#leads .task .meter')
+            if (meters.length !== len('#leads .person') ||
+                [...meters].some(m => !m.offsetWidth || !m.offsetHeight))
+              throw new Error('Missing lead progress bar')
             click('monitor')
             if(document.getElementById('rail').hidden)throw new Error('Missing activity')
             click('monitor')
@@ -282,10 +286,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             if(!len('#options button'))throw new Error('Missing models')
             click('picker')
             click('usage')
-            return [len('.msg'),len('#leads .person'),len('#providers button'),len('#options button')]
+            return [len('.msg'),len('#leads .person'),meters.length,len('#providers button'),len('#options button')]
             """
           print(
-            "Messages, leads, providers, models",
+            "Messages, leads, progress bars, providers, models",
             try await page.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
               ?? "nil")
           fflush(stdout)

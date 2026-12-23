@@ -273,6 +273,7 @@ function note(symbol, title, text, color) {
 }
 function runRow(t) {
   const p = reported(t);
+  const info = !p || syncFailed ? leadProgress(t) : null;
   const pct = p ? '<strong class="percent">' + p.percent + "<span>%</span></strong>" : "";
   const count = p ? p.count : runningText(t);
   const status = p
@@ -295,7 +296,8 @@ function runRow(t) {
         spacer +
         pct,
     ) +
-    (p ? meter(p.percent) : "") +
+    (info ? info.bar : meter(p.percent)) +
+    (info?.value ? small(info.note) : "") +
     (p?.source ? '<div class="sourceLine">' + h(shortText(p.source)) + "</div>" : "") +
     "</div>"
   );
@@ -383,6 +385,10 @@ function projectContent(t) {
         "</p>",
     );
   parts.push(projectSignals(t, rows));
+  if (!runs.length && t.role === "lead") {
+    const info = leadProgress(t);
+    parts.push('<div class="leadProgress">' + small(info.note) + info.bar + "</div>");
+  }
   if (runs.length) parts.push('<section class="runs">' + runs.map(runRow).join("") + "</section>");
   if (links.length)
     parts.push(
