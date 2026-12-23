@@ -130,12 +130,22 @@ function activity(t) {
 function isBusy(t) {
   return t.active || children(t).some((c) => c.active);
 }
+function lastSeen(updated) {
+  if (!updated) return "—";
+  const min = Math.max(0, Math.floor((Date.now() - updated) / 60000));
+  if (min < 1) return "now";
+  if (min < 60) return min + "m ago";
+  if (min < 1440) return Math.floor(min / 60) + "h ago";
+  if (min < 10080) return Math.floor(min / 1440) + "d ago";
+  return new Date(updated).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 function lead(t) {
   const hot = isBusy(t),
     row = activity(t),
     p = reported(row);
-  const attention = t.pending || t.facts?.block;
-  const status = t.pending
+  const input = t.pending || t.decisions || (t.role === "lead" && children(t).some((c) => c.pending));
+  const attention = input || t.facts?.block;
+  const status = input
     ? "Needs input"
     : t.stale
       ? "Unavailable"
@@ -150,31 +160,31 @@ function lead(t) {
               : t.state;
   const statusLine =
     '<span class="clip">' +
-    h(p ? (hot ? "Run" : "Last count") : status) +
+    h(p && !attention ? (hot ? "Run" : "Last count") : status) +
     "</span>" +
-    (p ? '<span class="ok digits">' + p.percent + "%</span>" : small(stamp(t.updated)));
+    (p ? '<span class="ok digits">' + p.percent + "%</span>" : small(lastSeen(t.updated)));
   const title = '<span class="title" title="' + h(name(t)) + '">' + h(name(t)) + "</span>";
   return (
     '<div class="contact ' +
-    (active === t.id ? "selected" : "") +
+    ((inspecting || active) === t.id ? "selected" : "") +
     '">' +
     button(
-      "chat",
+      t.role === "cos" ? "chat" : "project",
       avatar(t) +
         title +
         (attention || hot ? '<span class="dot ' + (attention ? "wait" : "") + '"></span>' : ""),
       "person",
       t.id,
-      'aria-label="Chat with ' + h(name(t)) + '"',
+      'aria-label="' + (t.role === "cos" ? "Chat with " : "Project summary for ") + h(name(t)) + '"',
     ) +
     (t.role === "cos"
       ? ""
       : button(
-          "detail",
+          "project",
           line(statusLine) + (p ? meter(p.percent) : ""),
           "task " + (attention ? "warn" : ""),
-          row.id,
-          'aria-label="Details for ' + h(name(t)) + '"',
+          t.id,
+          'aria-label="Summary for ' + h(name(t)) + '"',
         )) +
     "</div>"
   );
@@ -193,23 +203,28 @@ function navigation() {
 function flash(t) {
   const p = reported(t);
   const block = t.facts?.block;
-  const label = t.pending
-    ? "Needs your input"
-    : block
-      ? "Possible blocker"
-      : p
-        ? "Progress · " + p.percent + "%"
-        : "Latest update";
-  const info = block || t.facts?.next || t.facts?.result || t.summary || t.title;
+  const label =
+    t.pending || t.decisions
+      ? "Needs your input"
+      : block
+        ? "Possible blocker"
+        : p
+          ? "Progress · " + p.percent + "%"
+          : "Latest update";
+  const info = t.decisions
+    ? t.decisions + " open in BB · Needs you"
+    : t.pending
+      ? pendingText(t)
+      : block || t.facts?.next || t.facts?.result || t.summary || t.title;
   return button(
-    "detail",
+    "project",
     line(
       '<b class="clip">' +
         h(name(t)) +
         "</b>" +
         spacer +
         '<span class="' +
-        (block || t.pending ? "warn" : "ok") +
+        (block || t.pending || t.decisions ? "warn" : "ok") +
         '">' +
         label +
         "</span>",
@@ -234,8 +249,17 @@ function integrationItem(x) {
     : [x.status];
   const key = gh ? "#" + x.number : x.id;
   const title = "<b>" + h(key) + "</b> " + h(x.title);
-  const body =
-    title + '<div class="stats">' + info.map((i) => "<span>" + h(i) + "</span>").join("") + "</div>";
+  const badge = (label) => {
+    const cls = /^(approved|ci success|done|released)$/i.test(label)
+      ? "passed"
+      : /^(changes requested|ci failure|ci error)$/i.test(label)
+        ? "failed"
+        : /\b(pending|required)\b/i.test(label)
+          ? "waiting"
+          : "";
+    return '<span class="' + cls + '">' + h(label) + "</span>";
+  };
+  const body = title + '<div class="stats">' + info.map(badge).join("") + "</div>";
   return '<a class="item" href="' + h(x.url) + '">' + body + "</a>";
 }
 function rail() {
@@ -259,11 +283,15 @@ function rail() {
         "</details>",
     );
   }
-  const watched = board.filter((t) => t.role !== "cos" && !t.stale);
+  const watched = board.filter((t) => t.role !== "cos" && (!t.stale || t.pending));
+  const chief = board.find((t) => t.role === "cos");
   section(
     "blocked",
     "Needs attention",
-    watched.filter((t) => t.pending || t.facts?.block),
+    [
+      ...(chief?.decisions || chief?.pending ? [chief] : []),
+      ...watched.filter((t) => t.pending || t.facts?.block),
+    ],
     flash,
     "No blockers reported.",
   );
@@ -386,10 +414,7 @@ function detailsOf(t) {
           )
           .join(""),
     );
-  const data = [t, ...threads].map((r) => r.title + " " + r.summary).join(" ");
-  const links = [...(extras.linear?.data || []), ...(extras.github?.data || [])].filter((r) =>
-    data.includes(r.id || "#" + r.number),
-  );
+  const links = referenced([t, ...threads]);
   if (links.length) parts.push("<b>Referenced work</b>" + links.map(integrationItem).join(""));
   return parts.join("");
 }

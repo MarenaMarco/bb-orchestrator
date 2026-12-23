@@ -9,6 +9,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>BB Live</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="project.css" />
   </head>
   <body>
     <div id="app">
@@ -53,6 +54,7 @@
         <div id="pinned"></div>
         <div id="stream" role="region" aria-label="Conversation">
           <div id="history">Loading messages…</div>
+          <section id="updates" aria-label="Chat updates" hidden></section>
         </div>
         <footer>
           <div id="note" role="status"></div>
@@ -90,6 +92,17 @@
             <div id="speed"></div>
           </section>
         </footer>
+        <section id="project" aria-label="Project summary" hidden>
+          <header class="head">
+            <button data-action="nav" class="projectNav" data-icon="panel" aria-label="Projects"></button>
+            <button data-action="back" data-icon="back" title="Return to the previous chat (Esc)">
+              Back to chat
+            </button>
+            <span class="grow"></span>
+            <button data-action="monitor" data-icon="panelRight" id="projectMonitor">Activity</button>
+          </header>
+          <div id="projectScroll"><div id="overview"></div></div>
+        </section>
       </main>
       <aside id="rail" hidden>
         <div class="head">
@@ -108,6 +121,7 @@
     </dialog>
     <script src="icons.js"></script>
     <script src="views.js"></script>
+    <script src="project.js"></script>
     <script src="chat.js"></script>
   </body>
 </html>

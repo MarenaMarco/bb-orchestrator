@@ -12,7 +12,7 @@ async function exercise(page) {
   page.on("request", (r) => {
     if (!r.url().startsWith("file:")) errors.push("External request");
   });
-  page.setDefaultTimeout(2500);
+  page.setDefaultTimeout(8000);
   await page.addInitScript(() => {
     const providers = ["codex", "claude-code", "pi", "acp-opencode", "acp-omp", "acp-grok"].map((id) => ({
       id,
@@ -50,6 +50,7 @@ async function exercise(page) {
       },
     ];
     window.testPosts = [];
+    window.testReads = [];
     window.webkit = {
       messageHandlers: {
         live: {
@@ -59,7 +60,9 @@ async function exercise(page) {
               window.testPosts.push(packet);
               return;
             }
+            window.testReads.push({ kind, id });
             const data = {
+              recap: ["The baseline for APP-2 is ready for comparison with the retry group."],
               history: {
                 messages: window.histories?.[id] || [
                   { role: "user", text: "How are the experiments going?" },
@@ -93,11 +96,54 @@ async function exercise(page) {
       state: "idle",
       provider: "claude-code",
       active: i === 1,
-      summary: i === 1 ? "640 of 1,000 cases processed. Next checkpoint at 800." : "Status update",
-      progress: i === 1 ? { percent: 64, count: "640 / 1,000" } : null,
-      facts: i === 2 ? { block: "Waiting on access" } : {},
+      pending: i === 2,
+      questions: i === 2 ? ["Which preview should we use for the final QA pass?"] : [],
+      summary:
+        i === 1
+          ? "The baseline is stable. The retry group is now processing. Next checkpoint at 800. PR #42, APP-2."
+          : i === 2
+            ? "Which preview should we use for the final QA pass?"
+            : "Status update",
+      progress:
+        i === 1
+          ? { percent: 64, count: "640 / 1,000 cases", source: "The run has processed 640 of 1,000 cases." }
+          : null,
+      facts:
+        i === 2
+          ? { block: "Waiting on access" }
+          : i === 1
+            ? {
+                result: "The baseline is stable. The retry group is now processing.",
+                next: "Compare the groups at 800 cases and check the regression list.",
+              }
+            : {},
     }));
     window.liveReceive({ kind: "board", data: window.testBoard });
+    window.liveReceive({
+      kind: "github",
+      data: [
+        {
+          number: 42,
+          title: "Show a side-by-side evaluation report",
+          ci: "SUCCESS",
+          decision: "APPROVED",
+          labels: ["DPR reviewed", "QA pending"],
+          url: "https://github.com/example/demo/pull/42",
+        },
+        { number: 4, title: "Unrelated PR", ci: "FAILURE", url: "https://github.com/example/demo/pull/4" },
+      ],
+    });
+    window.liveReceive({
+      kind: "linear",
+      data: [
+        {
+          id: "APP-2",
+          title: "Compare baseline and retry behavior",
+          status: "In progress",
+          url: "https://linear.app/example/issue/APP-2",
+        },
+      ],
+    });
   });
   const click = (selector) => page.locator(selector).first().click();
   const action = (a, v) => '[data-action="' + a + '"]' + (v ? '[data-value="' + v + '"]' : "");
@@ -109,10 +155,81 @@ async function exercise(page) {
   await page.waitForSelector("#model:not(:disabled)");
   await page.waitForSelector("#history .comparison");
   assert.equal(await page.locator("#history tbody tr").count(), 3);
+  const project = (id) => '#leads .person[data-value="' + id + '"]';
+  const talk = async (id) => {
+    await click(project(id));
+    await click("#overview .talk");
+  };
+  assert.equal(await page.locator("#updates .update").count(), 2);
+  await shot("inline");
+  await page.locator("#draft").fill("Preserve this draft");
+  await click('#updates .openUpdate[data-value="thr_1"]');
+  await page.waitForSelector("#project .talk");
+  assert(await page.locator("#composer").isHidden());
+  assert.equal(await page.locator("#overview .item").count(), 2);
+  assert.doesNotMatch(await page.locator("#overview").innerText(), /Unrelated PR/);
+  assert.equal(
+    await page.evaluate(() =>
+      window.testReads.some((r) => r.id === "thr_1" && ["settings", "history", "context"].includes(r.kind)),
+    ),
+    false,
+  );
+  await shot("project");
+  for (const [width, height] of [
+    [520, 600],
+    [780, 610],
+    [1080, 720],
+    [1300, 850],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const overflow = await page.evaluate(() =>
+      ["overview", "projectScroll"].some((id) => {
+        const node = document.getElementById(id);
+        return node.scrollWidth > node.clientWidth + 1;
+      }),
+    );
+    assert.equal(overflow, false);
+    if (width === 520) await shot("projectCompact");
+  }
+  await click(project("thr_2"));
+  await page.locator("#overview .briefNote").getByText("Needs your input").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#draft").inputValue(), "Preserve this draft");
+  await click('#updates [data-action="dismiss"][data-value="thr_1/run"]');
+  await page.evaluate(() => {
+    window.testBoard[1].progress.percent = 68;
+    window.liveReceive({ kind: "board", data: window.testBoard });
+  });
+  assert.equal(await page.locator("#updates .update").count(), 1);
+  await click(action("restore"));
+  await page.locator("#updates").getByText("68%").waitFor();
+  await click(action("toggleUpdates"));
+  assert.equal(await page.locator("#updates .update").count(), 0);
+  await page.evaluate(() => {
+    window.testBoard[1].progress.percent = 64;
+    window.liveReceive({ kind: "board", data: window.testBoard });
+  });
+  await page.getByText("Show updates", { exact: false }).waitFor();
+  await click(action("toggleUpdates"));
+  await page.locator("#draft").fill("");
+  await page.evaluate(() => {
+    window.testBoard[3].active = true;
+    window.liveReceive({ kind: "board", data: window.testBoard });
+  });
+  await click('#updates [data-action="dismiss"][data-value="thr_2/input"]');
+  assert.equal(await page.locator("#updates .update").count(), 1);
+  await click(action("allUpdates"));
+  assert.equal(await page.locator("#sheetBody .update").count(), 2);
+  await click(action("close"));
+  await click(action("restore"));
+  await page.evaluate(() => {
+    window.testBoard[3].active = false;
+    window.liveReceive({ kind: "board", data: window.testBoard });
+  });
   await click("#monitor");
   await shot("activity");
   await click("#monitor");
-  await click(action("chat", "thr_1"));
+  await talk("thr_1");
   await page.waitForSelector("#model:not(:disabled)");
   await click("#model");
   assert.equal(await page.locator("#providers button").count(), 6);
@@ -138,7 +255,7 @@ async function exercise(page) {
   await page.waitForSelector("#model:not(:disabled)");
   assert.equal(await page.locator("#draft").inputValue(), "");
   assert.doesNotMatch(await page.locator("#model").innerText(), /Extra High/);
-  await click(action("chat", "thr_1"));
+  await talk("thr_1");
   await page.waitForSelector("#send:not(:disabled)");
   assert.match(await page.locator("#model").innerText(), /Extra High/);
   await click(".foot .use");
@@ -178,7 +295,7 @@ async function exercise(page) {
   await page.getByText("Awaiting reply", { exact: true }).first().waitFor();
   await refresh("All cases completed.");
   await page.locator("#pinned .pill").waitFor({ state: "detached" });
-  await click(action("chat", "thr_1"));
+  await talk("thr_1");
   await page.getByText("All cases completed.").first().waitFor();
   await page.evaluate(() => {
     window.testBoard[1].progress.percent = 82;

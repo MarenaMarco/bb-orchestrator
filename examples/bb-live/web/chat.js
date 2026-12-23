@@ -52,6 +52,7 @@ function checkReplies() {
 function load(id) {
   const t = board.find((r) => r.id === id);
   if (!t) return;
+  backToChat();
   closePicker();
   $("sheet").close();
   active = t.id;
@@ -69,6 +70,7 @@ function load(id) {
   $("app").classList.remove("show");
   if (innerWidth <= 1060) monitor(false, false);
   navigation();
+  drawUpdates();
   drawHistory(true);
   requestHistory();
   request("settings");
@@ -141,22 +143,6 @@ function drawHistory(reset = false) {
   const rows = s.messages.map((m, i) => {
     const me = m.role === "user";
     if (me) return '<div class="msg me">' + markup(m.text) + "</div>";
-    const actions =
-      i === s.messages.length - 1 && t.role !== "cos" && t.summary
-        ? '<div class="quick">' +
-          button(
-            "detail",
-            icon("pulse") +
-              (t.facts?.block
-                ? "Possible blocker"
-                : reported(t)
-                  ? t.progress.percent + "% · Run details"
-                  : "Lead update"),
-            t.facts?.block ? "warn" : "",
-            t.id,
-          ) +
-          "</div>"
-        : "";
     return (
       '<div class="msg">' +
       line(
@@ -170,7 +156,6 @@ function drawHistory(reset = false) {
       '<div class="body">' +
       markup(m.text) +
       "</div>" +
-      actions +
       "</div>"
     );
   });
@@ -232,6 +217,7 @@ function status() {
 function monitor(on, save = true) {
   $("rail").hidden = !on;
   $("monitor").setAttribute("aria-expanded", String(on));
+  $("projectMonitor").setAttribute("aria-expanded", String(on));
   if (save && innerWidth > 1060) localStorage.setItem("activity", String(on));
   if (on) {
     $("app").classList.remove("show");
@@ -318,6 +304,7 @@ function receivedMessages(s, data) {
   if (changed) reconcile(s, data.messages);
   s.messages = data.messages;
   drawPins();
+  if (changed) renderProject();
   if (active === s.id) {
     if (changed || s.paging || !s.messages.length || !$("history").querySelector(".msg")) drawHistory();
     status();
@@ -338,6 +325,7 @@ function sent(s, reply) {
   } else s.notice = "Not sent. Refresh and check the active thread and model.";
   delete s.beforeSend;
   drawPins();
+  renderProject();
   if (active === s.id) {
     $("draft").value = s.draft;
     composer();
@@ -349,9 +337,26 @@ function receive(x) {
     Object.assign(labels, x.data);
     return;
   }
+  if (x.kind === "recap") {
+    const memo = recaps.get(x.id);
+    if (memo?.key === x.key) {
+      memo.items = x.data || [];
+      memo.error = x.error;
+      renderProject();
+    }
+    return;
+  }
   if (x.kind === "board") {
+    snapshotPending = Boolean(x.partial);
     syncFailed = Boolean(x.error);
     if (!x.error) {
+      if (x.partial) {
+        // Preserve only still-current questions between the index and detail reads.
+        for (const row of x.data) {
+          const old = board.find((t) => t.id === row.id);
+          if (row.pending && old?.pending && row.updated === old.updated) row.questions = old.questions;
+        }
+      }
       board = x.data;
       $("sync").textContent = x.partial ? "Syncing…" : new Date().toLocaleTimeString("en-GB");
       const t = board.find((r) => r.role === "cos");
@@ -363,15 +368,36 @@ function receive(x) {
         if (!state().settings) request("settings");
         if (!state().context) request("context");
         if (!state().pending.history) requestHistory();
-        if (!state().paging && state().loaded && current()?.role !== "cos") drawHistory();
+        drawPins();
       }
     } else $("sync").textContent = "Offline";
+    if (!syncFailed && !snapshotPending) {
+      // Only retire dismissals after a complete, successful snapshot.
+      for (const key of dismissed.keys()) {
+        const [id, kind] = key.split("/");
+        const r = board.find((t) => t.id === id);
+        if (
+          !r ||
+          (!r.stale &&
+            ((kind === "run" && !reported(r)) ||
+              (kind === "input" && !r.pending) ||
+              (kind === "work" && !r.active) ||
+              (kind === "decision" && !r.decisions) ||
+              (kind === "wait" && !r.facts?.block)))
+        )
+          dismissed.delete(key);
+      }
+    }
+    drawUpdates();
+    renderProject();
     status();
     return;
   }
   if (["github", "linear", "reports"].includes(x.kind)) {
     extras[x.kind] = x.error ? { ...extras[x.kind], error: true } : x;
     rail();
+    drawUpdates();
+    renderProject();
     return;
   }
   const s = sessions.get(x.id);
@@ -416,7 +442,11 @@ function receive(x) {
 }
 window.liveReceive = receive;
 window.liveBrief = (id, source, data) => {
-  if (board.some((x) => x.id === id && x.summary === source)) briefs.set(id, { data, source });
+  if (board.some((x) => x.id === id && x.summary === source)) {
+    briefs.set(id, { data, source });
+    renderProject();
+    drawUpdates();
+  }
 };
 window.liveOffline = () => {
   syncFailed = true;
@@ -426,6 +456,8 @@ window.liveOffline = () => {
     s.refreshAfterRead = false;
   }
   status();
+  renderProject();
+  drawUpdates();
 };
 $("draft").oninput = () => {
   if (!current()) return;
@@ -438,6 +470,7 @@ $("draft").oninput = () => {
 $("send").onclick = (e) => {
   const s = state();
   if (
+    inspecting ||
     !e.isTrusted ||
     !current() ||
     !s ||
@@ -470,7 +503,11 @@ document.addEventListener("keydown", (e) => {
     if (!$("picker").hidden) {
       closePicker();
       $("draft").focus();
-    } else if (!$("sheet").open) $("shade").click();
+    } else if (!$("sheet").open) {
+      if (!$("shade").hidden) $("shade").click();
+      else if (inspecting) backToChat();
+      else $("shade").click();
+    }
   }
 });
 document.addEventListener("click", (e) => {
@@ -480,7 +517,13 @@ document.addEventListener("click", (e) => {
   const a = b.dataset.action,
     v = b.dataset.value,
     s = state();
+  if (projectAction(a, v)) return;
   if (a === "chat") {
+    if (inspecting && v === active) {
+      backToChat();
+      $("sheet").close();
+      return;
+    }
     load(v);
     return;
   }
@@ -489,6 +532,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (a === "refresh") {
+    if (inspecting) recaps.delete(inspecting);
     bridge?.postMessage({ kind: "refresh" });
     if (current()) {
       request("settings");
@@ -510,11 +554,11 @@ document.addEventListener("click", (e) => {
     $("sheet").close();
     return;
   }
-  if (!current()) return;
   if (a === "detail") {
     const r = board.find((t) => t.id === v);
     if (r) sheet(name(r), "detail", detailsOf(r));
   }
+  if (!current()) return;
   if (a === "requests") {
     sheet("Open requests", "requests", "");
     drawPins();

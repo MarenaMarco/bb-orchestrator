@@ -1,4 +1,8 @@
 const drawings = {
+  back: "M20 12H4 M10 6L4 12L10 18",
+  eye: "M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
+  alert: "M12 3L22 20H2Z M12 9v4 M12 16v.3",
+  clock: "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 7v5l3 2",
   command: "M8 8H5a3 3 0 1 1 3-3v14a3 3 0 1 1-3-3h14a3 3 0 1 1-3 3V5a3 3 0 1 1 3 3H8",
   panel: "M3 4H21V20H3Z M9 4V20",
   panelRight: "M3 4H21V20H3Z M15 4V20",

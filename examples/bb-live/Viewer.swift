@@ -40,7 +40,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     window = NSWindow(
       contentRect: rect, styleMask: [.titled, .closable, .resizable, .miniaturizable],
       backing: .buffered, defer: false)
-    window.title = "BB Live  /  Orchestrator"
+    window.title = "BB Live  /  Projects"
     window.appearance = NSAppearance(named: .darkAqua)
     window.minSize = NSSize(width: 520, height: 600)
     page = WKWebView(frame: rect, configuration: config)
@@ -178,7 +178,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
       }
       return
     }
-    guard ["refresh", "history", "settings", "catalog", "usage", "context", "send"].contains(kind)
+    guard
+      ["refresh", "history", "recap", "settings", "catalog", "usage", "context", "send"].contains(
+        kind)
     else { return }
     if kind == "send" && (verification || !window.isKeyWindow || worker?.isRunning != true) {
       page.evaluateJavaScript(
@@ -271,6 +273,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             click('monitor')
             if(document.getElementById('rail').hidden)throw new Error('Missing activity')
             click('monitor')
+            const before=document.querySelector('#who').textContent
+            document.querySelector('#leads .person').click()
+            if(!len('#overview .talk')||document.querySelector('footer').offsetHeight)throw new Error('Missing summary')
+            click('back')
+            if(before!==document.querySelector('#who').textContent)throw new Error('Chat changed')
             click('picker')
             if(!len('#options button'))throw new Error('Missing models')
             click('picker')
@@ -283,7 +290,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
               ?? "nil")
           fflush(stdout)
         }
-        if tested && verified.contains("usage") {
+        if tested && verified.isSuperset(of: ["usage", "recap"]) {
           print("Read checks passed", verified.sorted(), generatedCount)
           stop()
           exit(0)
