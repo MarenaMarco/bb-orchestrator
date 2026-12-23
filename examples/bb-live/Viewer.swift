@@ -310,6 +310,28 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             if (meters.length !== len('#leads .person') ||
                 [...meters].some(m => !m.offsetWidth || !m.offsetHeight))
               throw new Error('Missing lead progress bar')
+            for (const meter of meters) {
+              const task = meter.closest('.task')
+              const lead = board.find(row => row.id === task.dataset.value)
+              if (lead?.role !== 'lead') throw new Error('Unmatched progress bar')
+              const count = task.querySelector('.digits')?.textContent
+              if (meter.classList.contains('planMeter')) {
+                const steps = lead.plan.steps.filter(step => step.state !== 'skipped')
+                const done = steps.filter(step => step.state === 'done').length
+                if (count !== done + '/' + steps.length || meter.children.length !== steps.length)
+                  throw new Error('Incorrect plan count')
+                steps.forEach(({state}, i) => {
+                  const segment = meter.children[i]
+                  if (!segment.offsetWidth || segment.classList.contains('past') !== (state === 'done') ||
+                      segment.classList.contains('current') !== (state === 'current'))
+                    throw new Error('Incorrect milestone state')
+                })
+              } else if (meter.hasAttribute('aria-valuenow')) {
+                const percent = Number(meter.getAttribute('aria-valuenow'))
+                if (count !== percent + '%' || meter.firstElementChild.style.width !== count)
+                  throw new Error('Incorrect run percentage')
+              }
+            }
             click('monitor')
             if(document.getElementById('rail').hidden)throw new Error('Missing activity')
             click('monitor')

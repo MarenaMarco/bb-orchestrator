@@ -35,6 +35,16 @@ Each Chief of Staff reply has a project tag. Select a tag to inspect the summary
 
 The chat highlights measured runs and pending decisions. Hide one card or collapse the update strip to read uninterrupted. For side-by-side experiments, post a Markdown table with an **Experiment** column, an equal numeric **Cases** count on each row, and optional **Budget** and **Recall** columns. BB Live adds a shortcut to draft a smaller experiment and draws bars beside measured scores. The shortcut preserves any existing draft. Sending still requires a click on **Send**.
 
+## Try it offline
+
+From this directory, run `node demo/build.cjs` and open `build/simulation.html` in a browser. The file embeds the same chat UI with 20 fictional projects. It needs no BB session or API key. Replies are scripted and the simulation has no native bridge, Python worker or network access. Reload to discard local changes.
+
+- Select **Next event** to advance a run from 64% to 82%. Select it again to compare three sets of results.
+- Open **Evaluation**, choose **Chat with lead** and click **Try 200 cases each**. Check the draft, then click **Send** to see the revised sample and budget.
+- Tell the Chief of Staff “Use the mobile QA slot” to clear the pending decision. **Reset** restores the starting state.
+
+To include this optional demo in a macOS build, use `BB_LIVE_DEMO=1 ./build.sh`. Choose **BB Live → Open Simulation** or launch the executable with `--demo`. The demo opens in a separate instance with ephemeral storage. Launching the app normally always opens your real workspace.
+
 ## Run locally
 
 Use macOS 26 or later, a Swift toolchain with the macOS 26 SDK, Python 3.10 or later, and the BB CLI at `~/.bb/bin/bb`. Your BB session must already have access to Orchestrator. Check that `~/.bb/bin/bb orchestrator status` lists a Chief of Staff and your leads.
@@ -75,16 +85,18 @@ Before submitting, the worker checks the recipient against Orchestrator, validat
 
 ## Verify
 
-The first two checks use synthetic data. The browser test uses the repository's Playwright Core dependency or an absolute path to an installed package via `PLAYWRIGHT_CORE`. Supply a compatible Chromium executable via `CHROME_PATH` if needed. Set `BB_TEST_SHOTS` to an output directory for screenshots.
-
-Private builds can package a standalone local simulation at `Contents/Resources/demo/simulation.html` before signing. When present, **BB Live → Open Simulation** launches it in a separate instance with ephemeral storage, without the native message bridge or the Python worker. Use `--demo --verify` to check that build. The example does not bundle private project scenarios.
+The checks below use synthetic data. The browser test uses the repository's Playwright Core dependency or an absolute path to an installed package via `PLAYWRIGHT_CORE`. Supply a compatible Chromium executable via `CHROME_PATH` if needed. Set `BB_TEST_SHOTS` to an output directory for screenshots.
 
 ```sh
 python3 -B -m unittest discover -s tests
 node tests/chat.cjs
+node demo/build.cjs
+node tests/demo.cjs
 ```
 
-For a read-only smoke test on an authenticated workspace, build the app and run the command below. It uses an ephemeral web view, checks that every lead has a visible bar, and verifies history, project navigation, models, context and usage. Both the host and the worker disable delivery during verification.
+With Node 24 and the Orchestrator dependencies installed, run `node tests/lead-status.mjs` to check the [skill's checkpoint format](skills/bb-lead-progress/SKILL.md) against the real Orchestrator engine and the Python reader. This uses an in-memory database, preserves step IDs across changes and checks that a retained status card cannot revive an expired count.
+
+For a read-only smoke test on an authenticated workspace, build the app and run the command below. It uses an ephemeral web view, checks every lead bar, compares each plan segment with the published steps, and verifies history, project navigation, models, context and usage. Both the host and the worker disable delivery during verification.
 
 ```sh
 ./build/BB-Live.app/Contents/MacOS/BB-Live --verify
