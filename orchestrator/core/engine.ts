@@ -22,7 +22,7 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, sep } from "node:path";
-import { type Db, isOpen, migrate, prepareHinted, tx } from "./db.ts";
+import { type Db, ensurePrFeedbackTable, isOpen, migrate, prepareHinted, tx } from "./db.ts";
 import { MON_POOLS, baseOf, builtInMon, familyThreads, formAt, levelFor, monByName, pickMon, pickPackThread, pickType, setPackLines, shownStage, specialtyLines, typeFamily, type Mon, type MonType, type PackLine } from "../mons.ts";
 import { agentPersona, assignPersonas, type AgentPersona, type Persona, type PersonaPack } from "../personas.ts";
 import { blocksSchema, pointsSchema, type Block, type Point } from "../blocks.ts";
@@ -863,6 +863,7 @@ export class Engine {
     this._settings = { ...DEFAULT_SETTINGS, ...settings };
     this.usePackLines(this.pack?.lines ?? null);
     migrate(db);
+    ensurePrFeedbackTable(db);
     setBoardTurnReader(db, this);
     this.batch = new BatchInbox(
       db,

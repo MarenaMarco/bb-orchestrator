@@ -143,3 +143,20 @@ test("rows 1.45.23 forwarded count as sent once the forwards keep their payload,
   migrate(db as never);
   assert.deepEqual(db.prepare(`SELECT queued_id, payload, sent_at FROM role_move_forwards`).all().map((r) => ({ ...r })), [{ queued_id: "q-1", payload: null, sent_at: 5 }]);
 });
+
+test("the PR feedback table takes no migration number, so a later migration still runs on a database that has it", () => {
+  assert.ok(!MIGRATIONS.some((sql) => /\bpr_feedback\b/.test(sql)));
+  const db = new DatabaseSync(":memory:");
+  new Engine(db as never, ports);
+  assert.deepEqual(versions(db), ALL);
+  assert.ok(tables(db).includes("pr_feedback"));
+  db.prepare(`INSERT INTO pr_feedback (url, json, updated_at) VALUES ('u', '{}', 1)`).run();
+  MIGRATIONS.push("CREATE TABLE next_release (id INTEGER PRIMARY KEY)");
+  try {
+    new Engine(db as never, ports);
+  } finally {
+    MIGRATIONS.pop();
+  }
+  assert.ok(tables(db).includes("next_release"));
+  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM pr_feedback`).get() as { n: number }).n, 1);
+});
