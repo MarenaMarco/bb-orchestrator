@@ -1,0 +1,250 @@
+// Browser smoke test. Replace the native bridge before any application script runs.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { chromium } = require(
+  process.env.PLAYWRIGHT_CORE || "../../../orchestrator/node_modules/playwright-core",
+);
+
+async function exercise(page) {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("request", (r) => {
+    if (!r.url().startsWith("file:")) errors.push("External request");
+  });
+  page.setDefaultTimeout(2500);
+  await page.addInitScript(() => {
+    const providers = ["codex", "claude-code", "pi", "acp-opencode", "acp-omp", "acp-grok"].map((id) => ({
+      id,
+      name: id,
+    }));
+    const models = [
+      "Opus 5.6",
+      "Sonnet 5.6",
+      "Mythos 5.2",
+      "Fable 5.2",
+      "Haiku 5.5",
+      "Sonnet 5.5",
+      "Opus 5.5",
+      "Mythos 5.1",
+      "Fable 5.1",
+      "Opus 5",
+    ].map((name, i) => ({
+      name,
+      id: "test" + i,
+      effort: ["low", "medium", "high", "xhigh", "ultracode", "max"],
+      default: "high",
+      tiers: i === 0 ? ["default", "fast"] : ["default"],
+    }));
+    window.histories = {};
+    window.histories.thr_0 = [
+      { role: "user", text: "Can you compare the next experiments before we expand the evaluation?" },
+      {
+        role: "assistant",
+        text: "**Evaluation** has processed 640 of 1,000 cases. The preview still needs access.\n\n| Experiment | Sample | What we learn |\n| --- | --- | --- |\n| Baseline | 80 cases | Check the current error rate |\n| Retry once | 80 cases | Count recovered cases |\n| Larger sample | 400 cases | Check stability |\n\nI’d start with the first two on the same cases. That isolates the effect of a retry.",
+      },
+      { role: "user", text: "Keep the same sample. What would change in the report?" },
+      {
+        role: "assistant",
+        text: "I’ll put the two outcomes side by side and show any regressions separately. I’ll wait for your go-ahead before starting.",
+      },
+    ];
+    window.testPosts = [];
+    window.webkit = {
+      messageHandlers: {
+        live: {
+          postMessage(packet) {
+            const { kind, key, id } = packet;
+            if (kind === "send") {
+              window.testPosts.push(packet);
+              return;
+            }
+            const data = {
+              history: {
+                messages: window.histories?.[id] || [
+                  { role: "user", text: "How are the experiments going?" },
+                  { role: "assistant", text: "The evaluation has processed 640 of 1,000 cases." },
+                ],
+              },
+              settings: {
+                provider: "claude-code",
+                providers,
+                models,
+                current: { model: "test0", effort: "high", tier: "default" },
+              },
+              context: { used: 30000, limit: 200000 },
+              catalog: { provider: packet.provider, models: [] },
+              usage: { codex: { windows: [{ usedPercent: 30, label: "Weekly" }] } },
+            }[kind];
+            if (data) setTimeout(() => window.liveReceive({ kind, key, id, data }), 5);
+          },
+        },
+      },
+    };
+  });
+  await page.goto(pathToFileURL(path.join(__dirname, "../web/index.html")).href);
+  await page.evaluate(() => {
+    window.testBoard = ["Chief", "Evaluation", "Preview", "Documentation"].map((title, i) => ({
+      id: "thr_" + i,
+      title,
+      role: i ? "lead" : "cos",
+      address: "lead:" + i,
+      updated: Date.now() - i * 60000,
+      state: "idle",
+      provider: "claude-code",
+      active: i === 1,
+      summary: i === 1 ? "640 of 1,000 cases processed. Next checkpoint at 800." : "Status update",
+      progress: i === 1 ? { percent: 64, count: "640 / 1,000" } : null,
+      facts: i === 2 ? { block: "Waiting on access" } : {},
+    }));
+    window.liveReceive({ kind: "board", data: window.testBoard });
+  });
+  const click = (selector) => page.locator(selector).first().click();
+  const action = (a, v) => '[data-action="' + a + '"]' + (v ? '[data-value="' + v + '"]' : "");
+  const count = () => page.evaluate(() => window.testPosts.length);
+  const shot = async (label) => {
+    if (process.env.BB_TEST_SHOTS)
+      await page.screenshot({ path: path.join(process.env.BB_TEST_SHOTS, label + ".png") });
+  };
+  await page.waitForSelector("#model:not(:disabled)");
+  await page.waitForSelector("#history .comparison");
+  assert.equal(await page.locator("#history tbody tr").count(), 3);
+  await click("#monitor");
+  await shot("activity");
+  await click("#monitor");
+  await click(action("chat", "thr_1"));
+  await page.waitForSelector("#model:not(:disabled)");
+  await click("#model");
+  assert.equal(await page.locator("#providers button").count(), 6);
+  assert.equal(await page.locator("#efforts button").count(), 6);
+  await shot("picker");
+  await click(action("provider", "codex"));
+  await page.getByText(/Browse only/).waitFor();
+  await click(action("provider", "claude-code"));
+  await page.locator("#query").fill("sonnet");
+  assert.equal(await page.locator("#options button").count(), 2);
+  await click(action("model", "test1"));
+  assert.equal(await page.locator("#speed button").count(), 0);
+  await page.locator("#query").fill("");
+  await click(action("model", "test0"));
+  await click(action("effort", "xhigh"));
+  await click(action("fast"));
+  await page.keyboard.press("Escape");
+  await page.locator("#draft").fill("Line one");
+  await page.locator("#draft").press("Enter");
+  await page.keyboard.insertText("Line two");
+  await page.evaluate(() => document.getElementById("send").click());
+  await click(action("chat", "thr_0"));
+  await page.waitForSelector("#model:not(:disabled)");
+  assert.equal(await page.locator("#draft").inputValue(), "");
+  assert.doesNotMatch(await page.locator("#model").innerText(), /Extra High/);
+  await click(action("chat", "thr_1"));
+  await page.waitForSelector("#send:not(:disabled)");
+  assert.match(await page.locator("#model").innerText(), /Extra High/);
+  await click(".foot .use");
+  await page.getByText("30% used").waitFor();
+  await shot("usage");
+  await click(action("close"));
+  assert.equal(await count(), 0);
+  await click("#send");
+  assert.equal(await count(), 1);
+  assert(await page.locator("#send").isDisabled());
+  const p = await page.evaluate(() => window.testPosts[0]);
+  assert.deepEqual(
+    [p.id, p.provider, p.model, p.effort, p.tier, p.text],
+    ["thr_1", "claude-code", "test0", "xhigh", "fast", "Line one\nLine two"],
+  );
+  await page.evaluate((p) => window.liveReceive({ ...p, data: { state: "unknown" } }), p);
+  assert(await page.locator("#send").isDisabled());
+  assert((await page.locator("#draft").inputValue()).includes("Line one"));
+  await click(action("review"));
+  await click("#send");
+  await click(action("chat", "thr_0"));
+  await page.evaluate(() => window.liveReceive({ ...window.testPosts[1], data: { state: "queued" } }));
+  await page.getByText("Queued", { exact: true }).first().waitFor();
+  const refresh = async (answer) =>
+    page.evaluate((answer) => {
+      window.histories = {
+        thr_1: [
+          { role: "user", text: "How are the experiments going?" },
+          { role: "assistant", text: "The evaluation has processed 640 of 1,000 cases." },
+          { role: "user", text: window.testPosts[1].text },
+          { role: "assistant", text: answer },
+        ],
+      };
+      window.liveReceive({ kind: "board", data: window.testBoard });
+    }, answer);
+  await refresh("On it.");
+  await page.getByText("Awaiting reply", { exact: true }).first().waitFor();
+  await refresh("All cases completed.");
+  await page.locator("#pinned .pill").waitFor({ state: "detached" });
+  await click(action("chat", "thr_1"));
+  await page.getByText("All cases completed.").first().waitFor();
+  await page.evaluate(() => {
+    window.testBoard[1].progress.percent = 82;
+    window.liveReceive({ kind: "board", data: window.testBoard });
+  });
+  await page.locator("#leads").getByText("82%").waitFor();
+  for (const [width, height] of [
+    [1420, 870],
+    [1060, 720],
+    [780, 610],
+    [520, 600],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await click("#model");
+    await shot("picker" + width);
+    const bad = await page.evaluate(() =>
+      [...document.querySelectorAll("#app,main,#composer,#efforts,#picker,#options")]
+        .filter((x) => x.scrollWidth > x.clientWidth + 2)
+        .map((e) => e.id || e.tagName),
+    );
+    assert.deepEqual(bad, []);
+    await page.keyboard.press("Escape");
+  }
+  await page.evaluate(() => {
+    window.liveReceive({ kind: "board", data: window.testBoard });
+    window.liveReceive({
+      kind: "linear",
+      data: [
+        {
+          id: "APP-2",
+          title: "<img onerror='bad()'>",
+          status: "In review",
+          url: "https://linear.app/example/issue/APP-2",
+        },
+      ],
+    });
+    window.liveReceive({
+      kind: "reports",
+      data: [{ name: "Pilot", note: "Completed", source: "Report", at: Date.now(), address: "lead:1" }],
+    });
+  });
+  await click("#monitor");
+  await click('[data-panel="linear"] summary');
+  await page
+    .getByText(/<img onerror/)
+    .first()
+    .waitFor();
+  assert.equal(await page.locator("img").count(), 0);
+  await click('[data-panel="reports"] summary');
+  await page.getByText("Pilot", { exact: true }).first().waitFor();
+  await click("#rail .head button");
+  await page.locator("#draft").fill("Stay offline");
+  await page.evaluate(() => window.liveOffline());
+  assert(await page.locator("#send").isDisabled());
+  assert.equal(await count(), 2);
+  assert.deepEqual(errors, []);
+}
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  try {
+    await exercise(await browser.newPage({ viewport: { width: 1300, height: 850 } }));
+    console.log("Chat tests passed. All deliveries were mocked.");
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
