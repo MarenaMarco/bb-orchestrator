@@ -327,6 +327,15 @@ main {
 .meter.stages .current {
   background: var(--blue);
 }
+.task.historical:not(.warn) {
+  color: #b9b9bb;
+}
+.planMeter.historical .past {
+  background: #729789;
+}
+.planMeter.historical .current {
+  background: #748aa5;
+}
 .meter.checks {
   gap: 0;
 }

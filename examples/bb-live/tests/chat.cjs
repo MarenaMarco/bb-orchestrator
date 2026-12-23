@@ -29,7 +29,11 @@ async function checkLeadMeters(page, shot) {
     Object.assign(additions[4], { title: "Mobile", stale: true, progress: base[1].progress });
     Object.assign(additions[5], { title: "Reports", progress: { percent: 100, count: "20 / 20" } });
     Object.assign(additions[6], { title: "Search" });
-    Object.assign(additions[7], { title: "Import", active: true, progress: { percent: 0, count: "0 / 50" } });
+    Object.assign(additions[7], {
+      title: "Import",
+      active: true,
+      progress: { percent: 0, count: "0 / 50" },
+    });
     Object.assign(additions[8], { title: "Release", summary: "See PR #42 and PR #56." });
     const child = {
       ...base[1],
@@ -94,6 +98,80 @@ async function checkLeadMeters(page, shot) {
     window.liveReceive(window.savedGitHub);
     window.liveReceive({ kind: "board", data: window.testBoard });
   });
+}
+
+async function checkPlanRefresh(page, shot) {
+  const task = (id) => page.locator('#leads .task[data-value="thr_' + id + '"]');
+  const refresh = (mode) =>
+    page.evaluate((mode) => {
+      const data = structuredClone(window.testBoard);
+      const plan = {
+        updated: Date.now() - 240000,
+        steps: [
+          { state: "done", title: "Freeze the baseline" },
+          { state: "current", title: "Evaluate the retry group" },
+          { state: "skipped", title: "Add a third cohort" },
+          { state: "done", title: "Prepare the comparison table" },
+          { state: "next", title: "Review failure cases" },
+        ],
+      };
+      data[1].plan = plan;
+      data[2].plan = plan;
+      if (mode === "active") data[1].progress = null;
+      data[3].title = "Experiment review";
+      data[3].summary = "The comparison table is ready for review.";
+      data[3].plan = structuredClone(plan);
+      if (mode === "next") {
+        data[3].plan.steps[1].state = "done";
+        data[3].plan.steps[4].state = "current";
+        data[3].plan.steps[4].title = "<img src=x> & QA";
+      }
+      if (mode === "partial" || mode === "missing") delete data[3].plan;
+      if (mode === "old") data[3].plan.updated = Date.now() - 13 * 3600000;
+      if (mode.startsWith("run")) {
+        data[3].active = true;
+        data[3].plan.run = { percent: 34, count: "17 / 50" };
+        if (mode === "runOld") data[3].plan.updated = Date.now() - 3 * 3600000;
+        if (mode === "runHeld") data[3].plan.held = true;
+      }
+      window.liveReceive({ kind: "board", data, partial: mode === "partial" });
+    }, mode);
+  await refresh("first");
+  assert.match(await task(1).innerText(), /64%/);
+  assert.match(await task(2).innerText(), /Needs input/);
+  assert.match(await task(3).innerText(), /2\/4/);
+  assert.equal(await task(3).locator(".planMeter .past").count(), 2);
+  assert.equal(await task(3).locator(".planMeter i").count(), 4);
+  await refresh("active");
+  assert.equal(await page.locator("#updates .planMeter").count(), 1);
+  assert.match(await page.locator("#updates").innerText(), /Evaluate the retry group/);
+  await refresh("first");
+  await task(3).click();
+  const steps = page.locator("#overview .planSteps");
+  assert.equal(await steps.locator("li").count(), 5);
+  assert.equal(await steps.locator(".skipped").count(), 1);
+  await shot("plan");
+  await refresh("partial");
+  assert.match(await task(3).innerText(), /2\/4/);
+  await refresh("next");
+  assert.match(await task(3).innerText(), /3\/4/);
+  assert.match(await steps.locator(".current").innerText(), /<img src=x> & QA/);
+  assert.equal(await steps.locator("img").count(), 0);
+  await refresh("old");
+  assert.match(await task(3).innerText(), /Last plan · 13h ago/);
+  assert.match(await page.locator(".projectPlan").innerText(), /Last reported plan/);
+  await refresh("run");
+  assert.match(await task(3).innerText(), /34%/);
+  assert.equal(await page.locator("#overview .runRow").count(), 1);
+  assert.equal(await page.locator("#overview .planMeter").count(), 1);
+  await refresh("runOld");
+  assert.doesNotMatch(await task(3).innerText(), /%/);
+  await refresh("runHeld");
+  assert.match(await task(3).innerText(), /On hold/);
+  await refresh("missing");
+  assert.equal(await task(3).locator(".planMeter").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.liveReceive({ kind: "board", data: window.testBoard }));
 }
 
 async function exercise(page) {
@@ -257,6 +335,7 @@ async function exercise(page) {
   assert.equal(await page.locator("#updates .update").count(), 2);
   await shot("inline");
   await checkLeadMeters(page, shot);
+  await checkPlanRefresh(page, shot);
   await page.locator("#draft").fill("Preserve this draft");
   await click('#updates .openUpdate[data-value="thr_1"]');
   await page.waitForSelector("#project .talk");

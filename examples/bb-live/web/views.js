@@ -120,7 +120,11 @@ function avatar(t) {
 function children(t) {
   return board.filter((c) => c.parent === t.id);
 }
+const oldPlan = (plan) => Date.now() - plan.updated > 2 * 60 * 60 * 1000;
 function reported(t) {
+  const plan = t.plan;
+  if (plan?.run && !plan.held && !oldPlan(plan) && (!t.progress || plan.updated >= t.updated))
+    return plan.run;
   const n = t.progress?.percent;
   return !t.stale && Number.isFinite(n) && n >= 0 && n <= 100 ? t.progress : null;
 }
@@ -135,6 +139,40 @@ function lastSeen(updated) {
   if (min < 1440) return Math.floor(min / 60) + "h ago";
   if (min < 10080) return Math.floor(min / 1440) + "d ago";
   return new Date(updated).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+// Count verified milestones in their original order. Parallel work can finish
+// out of sequence, so never infer completion from the current step's index.
+function planMeter(plan) {
+  const steps = plan.steps.filter((s) => s.state !== "skipped");
+  const done = steps.filter((s) => s.state === "done").length;
+  const current = steps.find((s) => s.state === "current");
+  const old = oldPlan(plan);
+  const label = plan.held ? "On hold" : old ? "Last plan" : "Plan";
+  const segments = steps.map((s) => {
+    const state = s.state === "done" ? "past" : s.state === "current" ? "current" : "";
+    return '<i class="' + state + '"></i>';
+  });
+  return {
+    label: label + " · " + lastSeen(plan.updated),
+    value: done + "/" + steps.length,
+    tone: old || plan.held ? "historical" : "measured",
+    note:
+      label +
+      " · " +
+      done +
+      " of " +
+      steps.length +
+      " steps done" +
+      (current ? " · " + current.title : "") +
+      " · " +
+      stamp(plan.updated),
+    bar:
+      '<div aria-hidden="true" class="meter stages planMeter' +
+      (old || plan.held ? " historical" : "") +
+      '">' +
+      segments.join("") +
+      "</div>",
+  };
 }
 // A stage is a position, not a completion percentage. Highlight the current
 // segment separately and ignore proposals, scores, dates and bare fractions.
@@ -226,9 +264,19 @@ function leadProgress(t) {
     note: state + (missing ? " · Refresh to check progress" : " · No progress count reported"),
     bar: '<div class="meter unmeasured ' + mode + '" aria-hidden="true"></div>',
   };
-  if (missing) return fallback;
+  if (syncFailed) return fallback;
   const row = live.find(reported) || (!hot ? t : null);
   const p = row && reported(row);
+  if (t.plan && !(p && (row.active || p === t.plan.run))) {
+    const plan = planMeter(t.plan);
+    return {
+      ...fallback,
+      ...plan,
+      label: waiting ? state + " · " + lastSeen(t.plan.updated) : plan.label,
+      note: state + " · " + plan.note,
+    };
+  }
+  if (missing && !p) return fallback;
   if (p) {
     const label = waiting ? state : row.active ? "Run" : "Last count";
     return {
@@ -247,9 +295,7 @@ function leadProgress(t) {
     ...fallback,
     ...metric,
     tone: "measured",
-    label: waiting
-      ? state + " · " + (metric.label.startsWith("CI") ? "CI" : metric.label)
-      : metric.label,
+    label: waiting ? state + " · " + (metric.label.startsWith("CI") ? "CI" : metric.label) : metric.label,
     note: (source.id !== t.id ? name(source) + " · " : "") + state + " · " + metric.note,
   };
 }

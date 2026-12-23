@@ -6,7 +6,7 @@ The example lives outside the plugin build and needs no changes to a BB installa
 
 ![A workspace with 20 leads showing reported run counts, a current step, CI results, and leads waiting for input](docs/leadBars.png)
 
-*The browser test generates all five screenshots with synthetic data. The sample tickets and pull requests illustrate optional feeds. BB Live runs with BB alone.*
+*The browser test generates the screenshots with synthetic data. The sample tickets and pull requests illustrate optional feeds. BB Live runs with BB alone.*
 
 ## Read a lead's progress
 
@@ -14,11 +14,20 @@ Every lead keeps a bar in the sidebar, even when its latest update has no count.
 
 | Example | What the bar means |
 | --- | --- |
+| Plan · 2/4 | Two milestones are done. Blue marks the current step, gray marks upcoming work, and skipped steps are excluded from the count. |
 | Evaluation · 64% | The run reports 640 of 1,000 cases processed. An active child thread can supply the count. |
 | Import · 0% | The lead explicitly reported zero completed items. A missing count never becomes zero. |
 | Rollout · Step 3/4 | The blue segment marks the current step. Individual steps may take different amounts of time. |
 | API · CI 8/12 | Eight checks have finished on one linked pull request. Five passed, one failed and two were skipped. The remaining four have no final result in the example. |
 | No count | Green stripes mean active, amber stripes indicate a wait, and a gray track means idle. A dashed track signals unavailable data. |
+
+### Follow a plan without asking for a progress report
+
+BB Live reads Orchestrator's project plans once per board refresh, even if the chat hasn't changed. The sidebar shows the number of completed steps and the age of the report. Select the bar to see [all steps in the project summary](docs/plan.png), including skipped work. Reports older than two hours appear muted. A plan can describe milestones of very different sizes, so its count stays separate from the percentage of a measured run.
+
+An active run with a measured count takes priority in the sidebar. The plan stays in the summary. The existing **In progress** card can also show a fresh plan and its current step. If the projects RPC is unavailable or the plan cannot be matched to the current lead, the sidebar falls back to thread output, checks and activity.
+
+The optional [bb-lead-progress skill](skills/bb-lead-progress/SKILL.md) gives project leads a shared convention for publishing verified milestones via `orch_status`. To use it, add the skill directory under the BB user's `skills/` directory on the BB server and check `bb skill list`. BB Live itself only reads plans. It never installs skills, wakes leads or requests status messages. An idle project retains the last plan until its lead publishes another update.
 
 ## Run locally
 
@@ -54,7 +63,7 @@ Before submitting, the worker checks the recipient against Orchestrator, validat
 
 - The Swift host loads bundled HTML in WebKit. The Python worker uses the CLI and communicates over pipes. It refreshes the project list roughly every 30 seconds and the visible conversation every 10 seconds, with background reads for pending replies. A failed read can leave cached information on screen.
 - This is a text conversation view. It reads recent User and Assistant entries from BB's minimal log. Use BB for attachments, full event history, approvals and provider changes. Message filtering is best effort. Treat the window as private.
-- Run percentages come from explicit counts or percentages in the latest output. They can be stale. Open the project summary to check the source excerpt. CI bars require one matching pull request with check counts from the optional feed. Steps and CI results stay separate from run percentages.
+- Run percentages come from explicit counts or percentages in the latest output or a fresh, matching `Run processed N/M cases` checkpoint on the status card. They can be stale. Open the project summary to check the source excerpt. CI bars require one matching pull request with check counts from the optional feed. Steps and CI results stay separate from run percentages.
 - Local rules handle English and Italian updates. When Apple Foundation Models is available, it can shorten extracted fields on device. Inspect the excerpt before acting on a summary. Messages stay in their original language.
 - The example runs with BB alone. Optional ticket, pull request and historical report panels appear only with a separately packaged, trusted local feed adapter. No personal configuration, credentials or external account adapters are bundled.
 

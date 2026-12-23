@@ -19,12 +19,12 @@ def require(value):
         raise ValueError("Invalid or outdated request")
 
 
-def run(*args, text=None):
+def run(*args, text=None, timeout=40):
     result = subprocess.run(
         [str(CLI), *args],
         input=text,
         capture_output=True,
-        timeout=40,
+        timeout=timeout,
         stdin=subprocess.DEVNULL if text is None else None,
         cwd=HOME,
         env={**os.environ, "NO_COLOR": "1"},
@@ -68,6 +68,72 @@ def redact(text):
         text,
     )
     return re.sub(r"(https?://\S+?)\?[^\s]+", r"\1?[redacted]", text)
+
+
+def project_plan(status):
+    """Keep the lead's exact states. A skipped or current step is never done."""
+    updated = status.get("updatedAt")
+    steps = status.get("steps")
+    if type(updated) is not int or not 0 < updated <= time.time() * 1000 + 60000:
+        return None
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+        return None
+    items = []
+    for step in steps:
+        if not isinstance(step, dict):
+            return None
+        title, state = step.get("title"), step.get("state")
+        if not isinstance(title, str) or not title.strip():
+            return None
+        if state not in ("done", "current", "next", "skipped"):
+            return None
+        items.append(dict(title=redact(title.strip())[:80], state=state))
+    if sum(s["state"] == "current" for s in items) > 1:
+        return None
+    if all(s["state"] == "skipped" for s in items):
+        return None
+    plan = dict(steps=items, updated=updated)
+    # BB retains the last update card even when the steps change. Never give an
+    # old job counter a new timestamp. Only accept the skill's explicit format.
+    update = status.get("update")
+    if isinstance(update, dict) and update.get("updateAt") == updated:
+        at = update.get("at")
+        if isinstance(at, str) and re.fullmatch(
+            r"Run processed \d{1,8}/\d{1,8} cases\.?", at.strip(), re.I
+        ):
+            count = progress(at.strip().rstrip("."))
+            if count:
+                plan["run"] = count
+    return plan
+
+
+def project_plans(rows):
+    """Read all plans once per board refresh, independently of thread output."""
+    try:
+        projects = json.loads(
+            run("plugin", "rpc", "call", "orchestrator", "projects", "--json", timeout=10)
+        )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    plans = {}
+    if not isinstance(projects, list):
+        return plans
+    for project in projects:
+        if not isinstance(project, dict) or project.get("archivedAt"):
+            continue
+        lead, status = project.get("lead"), project.get("status")
+        if not isinstance(lead, dict) or not isinstance(status, dict):
+            continue
+        tid = lead.get("threadId")
+        row = rows.get(tid) if isinstance(tid, str) else None
+        if not row or row["role"] != "lead" or row["address"] != lead.get("address"):
+            continue
+        if status.get("by") not in (None, tid, row["address"]):
+            continue
+        plan = project_plan(status)
+        if plan:
+            plans[tid] = {**plan, "held": bool(project.get("heldAt"))}
+    return plans
 
 
 def parse_log(raw):
@@ -306,12 +372,15 @@ class Workspace:
             return self.excerpt(row)
 
         with ThreadPoolExecutor(3) as pool:
+            plans = pool.submit(project_plans, rows)
             targets = [
                 r
                 for r in rows.values()
                 if r["role"] == "lead" or r["active"] or r["pending"]
             ]
             results = list(pool.map(enrich, targets))
+            for tid, plan in plans.result().items():
+                rows[tid]["plan"] = plan
             for r, detail in zip(targets, results):
                 if detail.get("stale"):
                     self.outputs.pop(r["id"], None)

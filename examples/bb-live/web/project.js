@@ -98,7 +98,9 @@ function collectUpdates() {
         { progress: p },
       );
     } else if (r.active) {
-      add(r, "work", 2, "In progress", runningText(r), "active");
+      const plan = !syncFailed && r.plan && !r.plan.held && !oldPlan(r.plan) ? r.plan : null;
+      const current = plan?.steps.find((step) => step.state === "current");
+      add(r, "work", 2, "In progress", current?.title || runningText(r), "active", { plan });
     }
     if (!extras.github?.error) {
       for (const pr of referenced([r]).filter((x) => x.number)) {
@@ -127,7 +129,9 @@ function updateCard(x) {
   const hot = ["decision", "input"].includes(x.kind);
   const color = hot ? "warn" : x.kind === "wait" ? "quiet" : x.pr ? "blue" : "ok";
   const glyph = hot ? "alert" : x.kind === "wait" ? "clock" : x.pr ? "branch" : "pulse";
-  const count = x.progress ? '<b class="digits ok">' + x.progress.percent + "%</b>" : "";
+  const plan = x.plan && planMeter(x.plan);
+  const value = x.progress ? x.progress.percent + "%" : plan?.value;
+  const count = value ? '<b class="digits ok">' + h(value) + "</b>" : "";
   const detail = x.row !== t ? name(x.row) + " · " + x.detail : x.detail;
   return (
     '<article class="update ' +
@@ -139,7 +143,7 @@ function updateCard(x) {
         '<strong class="one">' +
         h(name(t)) +
         "</strong>" +
-        (x.progress ? meter(x.progress.percent) : "") +
+        (x.progress ? meter(x.progress.percent) : plan?.bar || "") +
         '<span class="caption">' +
         h(shortText(detail, 120)) +
         "</span>",
@@ -271,6 +275,46 @@ function note(symbol, title, text, color) {
     "</span></div>"
   );
 }
+function projectPlan(plan) {
+  const info = planMeter(plan);
+  const state = { done: "Done", current: "Current", next: "Next", skipped: "Skipped" };
+  const glyph = { done: "check", current: "pulse", next: "next", skipped: "close" };
+  const steps = plan.steps.map(
+    (s) =>
+      '<li class="' +
+      h(s.state) +
+      '">' +
+      icon(glyph[s.state], 15) +
+      "<span>" +
+      h(s.title) +
+      "</span>" +
+      small(state[s.state]) +
+      "</li>",
+  );
+  return (
+    '<section class="projectPlan" aria-label="Project plan">' +
+    line(
+      icon("layers", 16) +
+        "<b>Project plan</b>" +
+        spacer +
+        '<b class="digits">' +
+        info.value +
+        " steps done</b>",
+    ) +
+    info.bar +
+    '<ol class="planSteps">' +
+    steps.join("") +
+    "</ol>" +
+    small(
+      (plan.held ? "On hold · " : "") +
+        (oldPlan(plan) ? "Last reported plan · " : "Updated ") +
+        lastSeen(plan.updated) +
+        " · " +
+        stamp(plan.updated),
+    ) +
+    "</section>"
+  );
+}
 function runRow(t) {
   const p = reported(t);
   const info = !p || syncFailed ? leadProgress(t) : null;
@@ -305,7 +349,7 @@ function runRow(t) {
 function projectContent(t) {
   const subs = children(t).sort((a, b) => Number(b.active) - Number(a.active) || b.updated - a.updated);
   const rows = [t, ...subs];
-  const runs = rows.filter((r) => reported(r) || r.active);
+  const runs = rows.filter((r) => reported(r) || (r.active && !r.plan));
   const open = rows.filter((r) => r.active);
   const links = referenced(rows);
   const reports = extras.reports?.data?.filter((x) => x.address === t.address) || [];
@@ -385,7 +429,11 @@ function projectContent(t) {
         "</p>",
     );
   parts.push(projectSignals(t, rows));
-  if (!runs.length && t.role === "lead") {
+  if (t.plan) {
+    parts.push(projectPlan(t.plan));
+    const ci = !syncFailed && checksMeter(t);
+    if (ci) parts.push('<div class="leadProgress">' + small(ci.note) + ci.bar + "</div>");
+  } else if (!runs.length && t.role === "lead") {
     const info = leadProgress(t);
     parts.push('<div class="leadProgress">' + small(info.note) + info.bar + "</div>");
   }

@@ -351,9 +351,11 @@ function receive(x) {
     syncFailed = Boolean(x.error);
     if (!x.error) {
       if (x.partial) {
-        // Preserve only still-current questions between the index and detail reads.
+        // The RPC result arrives with the full board. Never carry it across
+        // a reassignment or a full refresh that no longer contains the plan.
         for (const row of x.data) {
           const old = board.find((t) => t.id === row.id);
+          if (old?.plan && row.address === old.address && row.role === "lead") row.plan = old.plan;
           if (row.pending && old?.pending && row.updated === old.updated) row.questions = old.questions;
         }
       }

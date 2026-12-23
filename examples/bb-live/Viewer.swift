@@ -280,16 +280,18 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             const before=document.querySelector('#who').textContent
             document.querySelector('#leads .person').click()
             if(!len('#overview .talk')||document.querySelector('footer').offsetHeight)throw new Error('Missing summary')
+            if (document.querySelector('#leads .contact .task')?.querySelector('.planMeter') &&
+                !len('#overview .planSteps li')) throw new Error('Missing plan details')
             click('back')
             if(before!==document.querySelector('#who').textContent)throw new Error('Chat changed')
             click('picker')
             if(!len('#options button'))throw new Error('Missing models')
             click('picker')
             click('usage')
-            return [len('.msg'),len('#leads .person'),meters.length,len('#providers button'),len('#options button')]
+            return [len('.msg'),len('#leads .person'),meters.length,len('#leads .planMeter'),len('#providers button'),len('#options button')]
             """
           print(
-            "Messages, leads, progress bars, providers, models",
+            "Messages, leads, progress bars, plan bars, providers, models",
             try await page.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
               ?? "nil")
           fflush(stdout)

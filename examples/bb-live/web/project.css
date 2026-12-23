@@ -240,6 +240,49 @@
   gap: 10px;
   margin: 18px 0;
 }
+.projectPlan {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  margin: 18px 0;
+  padding: 15px 17px;
+}
+.projectPlan .line {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.projectPlan .meter {
+  margin: 11px 0 13px;
+  height: 6px;
+}
+.planSteps {
+  margin: 0 0 10px;
+  padding: 0;
+  font-size: 13px;
+  list-style: none;
+}
+.planSteps li {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.planSteps .done :is(svg, small) {
+  color: var(--green);
+}
+.planSteps .current,
+.planSteps .current small {
+  color: var(--blue);
+}
+.planSteps .next svg,
+.planSteps .skipped {
+  color: var(--muted);
+}
+.planSteps .skipped span {
+  text-decoration: line-through;
+}
 .leadProgress {
   margin: 18px 0;
 }
