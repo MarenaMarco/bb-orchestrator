@@ -1,3 +1,5 @@
+import { RunnerDetail } from "./runner-detail.tsx";
+import { runCount } from "./run-count.ts";
 import { Button } from "./ui/button.tsx";
 import { useState } from "react";
 import type { Projects } from "../contract.ts";
@@ -9,7 +11,7 @@ const states = { active: "In progress", done: "Done", blocked: "Blocked", waitin
 export function ProjectBrief({ project, now }: { project: Projects[number]; now: number }) {
   const [expanded, setExpanded] = useState(true);
   const { facts, stale, steps, pr, otherPRs } = projectBrief(project, now);
-  if (!facts.length && !steps.length && !pr) return null;
+  if (!facts.length && !steps.length && !pr && !runCount(project, now)) return null;
   return (
     <section data-project-brief={project.slug} aria-label="Project summary" className="mt-1 min-w-0 rounded-lg border bg-muted/20 text-xs">
       <Button type="button" variant="ghost" size="xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
@@ -19,6 +21,7 @@ export function ProjectBrief({ project, now }: { project: Projects[number]; now:
         <span aria-hidden className="ml-auto">{expanded ? "⌃" : "⌄"}</span>
       </Button>
       {expanded ? <div className="grid grid-cols-1 min-w-0 gap-2 px-3 pb-3">
+        <RunnerDetail project={project} now={now} />
         {steps.length ? <ol aria-label="Milestones" className="flex min-w-0 list-none flex-wrap gap-1 p-0">
           {steps.map(s => (
             <li key={s.i} data-step-state={s.state} title={states[s.state] + " · " + s.title}
