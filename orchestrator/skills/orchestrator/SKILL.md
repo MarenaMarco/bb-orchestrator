@@ -67,6 +67,17 @@ or at start, closes and drops the open CoS stuck-inbox notice and withdraws the
 owner's stuck-inbox card. See `docs/batched-inbox.md` for crash and migration
 semantics.
 
+## Visual updates in bb chat
+
+In an assistant reply about a specific project, put its short project label on its own line, for example
+`::orch-project{project="Evaluation"}`. Include the name in the plain text too when needed for clarity.
+When comparing two to four concrete experiments with an equal sample size, propose a scope in one line, e.g.
+`::orch-scope{project="Evaluation" options="Baseline|Retry once|Second review" cases="80"}`.
+Use the actual project and a positive integer up to 99999. Keep each option and the project label within 48
+characters using letters, numbers, spaces, periods, underscores, plus signs, parentheses and hyphens. Give a
+short recommendation and state the trade-off in the surrounding text. Skip the directive for an unequal
+sample or unknown size. Treat edits as draft requests. Never start work or grant approval based on a card.
+
 ## Addresses
 
 `cos`, `steward`, `lead:<project>`, `thread:<project>:<n>`. The owner (the person the orchestrator works for) is not an address: they answer only

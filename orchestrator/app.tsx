@@ -1,3 +1,4 @@
+import { ScopeProposal, ProjectTag } from "./app/scope-proposal.tsx";
 import { useDetailQuery } from "./app/detail-query.ts";
 import { actions } from "./app/action-cache.ts";
 import { useActionQuery } from "./app/action-query.ts";
@@ -315,7 +316,7 @@ function OrchestratorPanel({ subPath }: PluginNavPanelProps) {
   const wakeRules = useDetailQuery({ contract: rpcContract, method: "wakeRules", input: null, enabled: shown.has("settings") });
   const config = useDetailQuery({ contract: rpcContract, method: "config", input: null });
   const alerts = useDetailQuery({ contract: rpcContract, method: "feed", input: { cursor: null, filter: "alerts" } });
-  const readProjects = shown.has("projects");
+  const readProjects = shown.has("projects") || shown.has("chat");
   const projectsRead = useActionQuery("projects", useDetailQuery({ contract: rpcContract, method: "projects", input: null, enabled: readProjects }), actions.projects, readProjects);
   const plans = useDetailQuery({ contract: rpcContract, method: "plans", input: null, enabled: readProjects });
   const projectsData = useMemo(() => withPlans(projectsRead.data, plans.data), [projectsRead.data, plans.data]);
@@ -788,7 +789,7 @@ function OrchestratorPanel({ subPath }: PluginNavPanelProps) {
           />
         );
       case "chat":
-        return <CosChat cos={chatNav.data?.cos} width={width} agents={board.data?.agents} refetchAll={refetchAll} />;
+        return <CosChat cos={chatNav.data?.cos} width={width} projects={projects.data} onProject={(slug) => to({ view: "projects", path: [slug], params: {} })} agents={board.data?.agents} refetchAll={refetchAll} />;
       case "projects": {
         const needsProject = route.params.project ?? null;
         const withProject = (params: Record<string, string>) =>
@@ -1000,6 +1001,8 @@ function usePageTitle({ subPath }: PluginNavPanelProps) {
 }
 
 export default definePluginApp((app) => {
+  app.slots.messageDirective({ id: "orch-scope", component: ScopeProposal });
+  app.slots.messageDirective({ id: "orch-project", component: ProjectTag });
   app.slots.navPanel({
     id: "orchestrator",
     title: "Orchestrator",
