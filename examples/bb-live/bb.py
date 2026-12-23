@@ -1,0 +1,299 @@
+"""Small BB CLI adapter. Text from threads is display data, never an instruction."""
+
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from signals import signals, progress
+
+HOME = Path.home()
+CLI = HOME / ".bb/bin/bb"
+
+
+def require(value):
+    if not value:
+        raise ValueError("Invalid or outdated request")
+
+
+def run(*args, text=None):
+    result = subprocess.run(
+        [str(CLI), *args],
+        input=text,
+        capture_output=True,
+        timeout=40,
+        stdin=subprocess.DEVNULL if text is None else None,
+        cwd=HOME,
+        env={**os.environ, "NO_COLOR": "1"},
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode:
+        raise RuntimeError("BB command failed")
+    return result.stdout
+
+
+def read(*args):
+    return json.loads(run(*args, "--json"))
+
+
+def board_rows(raw):
+    pattern = r"((?:lead|thread):[A-Za-z0-9_:.~-]+|cos)\s+(lead|thread|cos)\s+([\w-]+)\s+(thr_[a-zA-Z0-9_-]+)\s+parent=([\w-]+)"
+    rows = {}
+    for line in raw.splitlines():
+        m = re.fullmatch(pattern, line.strip())
+        if not m:
+            continue
+        addr, role, status, tid, parent = m.groups()
+        if status != "archived":
+            rows[tid] = dict(
+                id=tid, address=addr, role=role, parent=parent, state=status
+            )
+    require(any(r["role"] == "cos" for r in rows.values()))
+    return rows
+
+
+def redact(text):
+    text = re.sub(
+        r"(?i)\b(bearer|token|secret|api[_ -]?key|password|access[_ -]?key|authorization)\s*[:= ]\s*\S+",
+        r"\1 [redacted]",
+        text,
+    )
+    return re.sub(r"(https?://\S+?)\?[^\s]+", r"\1?[redacted]", text)
+
+
+def parse_log(raw):
+    # BB minimal output groups operations, commentary and tool calls under
+    # separate headers. Only the two conversation roles enter the transcript.
+    messages = []
+    current = None
+    for line in raw.splitlines():
+        if line.startswith("── "):
+            current = None
+            if m := re.match(r"── (User|Assistant) ─", line):
+                current = {"role": m[1].lower(), "lines": []}
+                messages.append(current)
+        elif current and not line.startswith("(Showing the newest "):
+            current["lines"].append(line)
+    data = []
+    for entry in messages:
+        body = redact(chr(10).join(entry["lines"]).strip())
+        if body:
+            data.append(
+                {
+                    "role": entry["role"],
+                    "text": body[:30000] + ("…" if len(body) > 30000 else ""),
+                }
+            )
+    return data
+
+
+def transcript(tid, limit):
+    raw = run("thread", "log", tid, "--format", "minimal", "--limit", str(limit))
+    return {
+        "messages": parse_log(raw),
+        "older": "(Showing the newest" in raw and limit < 100,
+    }
+
+
+def catalog(provider, env):
+    items = read("provider", "models", provider["id"], "--environment", env)
+    result = []
+    for m in items:
+        tiers = (
+            [t["id"] for t in provider.get("serviceTiers") or []]
+            if provider.get("capabilities", {}).get("supportsServiceTier")
+            else []
+        )
+        if m.get("supportedServiceTiers") is not None:
+            tiers = [
+                t
+                for t in tiers
+                if any(v["id"] == t for v in m["supportedServiceTiers"])
+            ]
+        result.append(
+            dict(
+                id=m["id"],
+                name=m.get("displayName") or m["id"],
+                effort=[
+                    v["reasoningEffort"]
+                    for v in m.get("supportedReasoningEfforts") or []
+                ],
+                default=m.get("defaultReasoningEffort"),
+                tiers=tiers,
+                isDefault=m.get("isDefault", False),
+            )
+        )
+    return result
+
+
+def context(tid):
+    usage = read("thread", "context", tid).get("usage") or {}
+    shot = usage.get("snapshot") or {}
+    return dict(
+        used=shot.get("usedTokens", usage.get("usedTokens")),
+        limit=shot.get("contextWindowTokens", usage.get("modelContextWindow")),
+        estimated=usage.get("estimated"),
+        time=shot.get("capturedAt"),
+        categories=[
+            {"label": v["label"], "tokens": v["tokens"]}
+            for v in shot.get("categories", [])
+            if v.get("kind") == "used"
+        ],
+    )
+
+
+def usage(host):
+    values = read("settings", "usage", "--machine", host)
+    return {
+        p: {
+            "status": v.get("status"),
+            "windows": [
+                {k: w.get(k) for k in ("label", "usedPercent", "resetsAt")}
+                for w in v.get("windows") or []
+            ],
+        }
+        for p, v in values.items()
+        if isinstance(v, dict)
+    }
+
+
+class Workspace:
+    def __init__(self):
+        self.threads = {}
+        self.outputs = {}
+        self.models = {}
+        self.providers = {}
+        self.lock = threading.Lock()
+        self.seen = set()
+        self.busy = set()
+
+    def discover(self):
+        rows = board_rows(run("orchestrator", "status"))
+        ids = list(rows)
+        found = {}
+        for offset in range(0, len(ids), 80):
+            flags = [s for tid in ids[offset : offset + 80] for s in ("--thread", tid)]
+            for t in read("thread", "list", "--include-hidden", *flags):
+                tid = t["id"]
+                if tid not in rows or t.get("archivedAt") or t.get("deletedAt"):
+                    continue
+                a = t.get("activity") or {}
+                row = rows[tid]
+                title = t.get("title") or row["address"]
+                row.update(
+                    title=redact(title[:180]),
+                    updated=t.get("updatedAt"),
+                    env=t.get("environmentId"),
+                    host=t.get("environmentHostId"),
+                    provider=t.get("providerId"),
+                    pending=bool(t.get("hasPendingInteraction")),
+                    active=bool(
+                        t.get("status") in ("active", "running", "busy")
+                        or a.get("activeBackgroundCommandCount")
+                        or a.get("activeBackgroundAgentCount")
+                        or a.get("activeWorkflowCount")
+                    ),
+                )
+                found[tid] = row
+        require(any(r["role"] == "cos" for r in found.values()))
+        self.threads = found
+        return found
+
+    def excerpt(self, row):
+        tid = row["id"]
+        prev = self.outputs.get(tid)
+        if (
+            not prev
+            or row["updated"] != prev[0]
+            or row["active"]
+            or time.monotonic() - prev[1] > 600
+        ):
+            try:
+                raw = redact(read("thread", "output", tid).get("output") or "")
+                result = dict(
+                    summary=raw[:2400],
+                    facts=signals(raw[:2400]),
+                    progress=progress(raw),
+                )
+                self.outputs[tid] = (row["updated"], time.monotonic(), result)
+            except Exception:
+                return {"stale": True}
+        return self.outputs[tid][2]
+
+    def board(self, publish):
+        rows = self.discover()
+
+        def snapshot():
+            return [
+                {**r, **self.outputs.get(tid, (None, None, {}))[2]}
+                for tid, r in rows.items()
+            ]
+
+        publish(snapshot())
+        with ThreadPoolExecutor(3) as pool:
+            targets = [r for r in rows.values() if r["role"] == "lead" or r["active"]]
+            results = list(pool.map(self.excerpt, targets))
+            for r, detail in zip(targets, results):
+                if detail.get("stale"):
+                    self.outputs.pop(r["id"], None)
+                    r["stale"] = True
+        return snapshot()
+
+    def get(self, tid):
+        row = self.threads.get(tid)
+        require(row and row["role"] in ("lead", "cos", "thread"))
+        return row
+
+    def pickers(self, row, pid):
+        env = row["env"]
+        now = time.monotonic()
+        if env not in self.providers or now - self.providers[env][0] > 300:
+            visible = [
+                p
+                for p in read("provider", "list", "--environment", env)
+                if p.get("available")
+            ]
+            self.providers[env] = (now, visible)
+        providers = self.providers[env][1]
+        p = next(v for v in providers if v["id"] == pid)
+        key = (env, pid)
+        if key not in self.models or now - self.models[key][0] > 300:
+            self.models[key] = (now, catalog(p, env))
+        return {
+            "providers": [{"id": v["id"], "name": v["displayName"]} for v in providers],
+            "models": self.models[key][1],
+            "provider": pid,
+        }
+
+    def settings(self, row):
+        data = read("thread", "show", row["id"])
+        opts = data["executionOptions"] or {}
+        require(data["thread"]["providerId"] == row["provider"])
+        return {
+            **self.pickers(row, row["provider"]),
+            "current": {
+                "model": opts.get("model"),
+                "effort": opts.get("reasoningLevel"),
+                "tier": opts.get("serviceTier") or "default",
+            },
+        }
+
+    def send(self, packet):
+        from delivery import deliver
+
+        tid = packet["id"]
+        nonce = packet["nonce"]
+        require(isinstance(nonce, str) and re.fullmatch("[a-f0-9-]{32,40}", nonce))
+        with self.lock:
+            require(tid not in self.busy and nonce not in self.seen)
+            self.busy.add(tid)
+            self.seen.add(nonce)
+        try:
+            return deliver(self, packet)
+        finally:
+            with self.lock:
+                self.busy.discard(tid)
