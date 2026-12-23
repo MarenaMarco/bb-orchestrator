@@ -1896,16 +1896,18 @@ export class Engine {
   }
 
   private closeRetiredMail(holder: string, itemId: string | null = null): void {
-    const rows = this.db.prepare(`SELECT i.id FROM agents a JOIN items i ON i.recipient = a.address
+    const rows = this.db.prepare(`SELECT i.*, a.project FROM agents a JOIN items i ON i.recipient = a.address
       WHERE a.thread_id = ? AND a.role = 'thread' AND a.retired_at IS NOT NULL AND a.retirement_kind = 'explicit'
         AND NOT EXISTS (SELECT 1 FROM agents b WHERE b.address = a.address AND (b.retired_at IS NULL OR b.rowid > a.rowid))
         AND i.state IN ('pending','delivered') AND i.kind <> 'owner.message'
         AND NOT (i.kind = 'notice' AND i.needs_ack = 0 AND substr(COALESCE(i.send_key, ''), 1, 8) = 'acknote:')
-        AND (? IS NULL OR i.id = ?)`).all(holder, itemId, itemId) as { id: string }[];
+        AND (? IS NULL OR i.id = ?)`).all(holder, itemId, itemId) as (ItemRow & { project: string | null })[];
     const now = this.now();
     const close = this.db.prepare(`UPDATE items SET state = 'closed', note = ?, dead_seq = ?, dead_at = ?, closed_at = ?,
       outcome = 'superseded', on_board = 0 WHERE id = ?`);
-    for (const { id } of rows) {
+    for (const { id, project, ...r } of rows) {
+      const lead = `lead:${project}`;
+      if (r.sender === `external:${FEEDBACK_SOURCE}` && this.liveAt(lead)) this.put({ recipient: lead, sender: r.sender, kind: "notice", ref: r.ref, body: r.body, key: r.send_key, needsAck: false, policy: { severity: "ACTION" } });
       close.run(RETIRED_THREAD_CLOSE, this.nextDeadSeq(), now, now, id);
       this.batch.dropped(id);
     }

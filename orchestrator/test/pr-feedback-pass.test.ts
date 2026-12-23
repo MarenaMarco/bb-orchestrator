@@ -469,3 +469,12 @@ test("an archived lead or project gets no reads and no mail", async () => {
   s.db.prepare(`UPDATE projects SET archived_at = 1 WHERE slug = 'alpha'`).run();
   assert.deepEqual(s.e.feedbackTargets(), []);
 });
+
+test("a thread that is resolved before it read its report leaves the report to its lead", async () => {
+  const s = setup();
+  hold(s.e, s.worker);
+  await prFeedbackPass(s.e, io(() => reading()), { now: () => T0, log: () => {} });
+  s.e.retire("T-w1");
+  assert.deepEqual(s.notices("lead:alpha").map((n) => n.state), ["pending"]);
+  assert.equal(s.notices("thread:alpha:1")[0]!.state, "closed");
+});
