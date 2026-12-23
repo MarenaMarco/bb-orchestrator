@@ -29,6 +29,12 @@ An active run with a measured count takes priority in the sidebar. The plan stay
 
 The optional [bb-lead-progress skill](skills/bb-lead-progress/SKILL.md) gives project leads a shared convention for publishing verified milestones via `orch_status`. To use it, add the skill directory under the BB user's `skills/` directory on the BB server and check `bb skill list`. BB Live itself only reads plans. It never installs skills, wakes leads or requests status messages. An idle project retains the last plan until its lead publishes another update.
 
+### Follow projects from the Chief of Staff conversation
+
+Each Chief of Staff reply has a project tag. Select a tag to inspect the summary without changing the recipient or draft. A reply can link to multiple leads. BB Live matches names, project addresses and unique references to PRs and tickets in the current board. Unmatched references stay as plain text. **General** means there is no clear project match. These are local, text-based associations.
+
+The chat highlights measured runs and pending decisions. Hide one card or collapse the update strip to read uninterrupted. For side-by-side experiments, post a Markdown table with an **Experiment** column, an equal numeric **Cases** count on each row, and optional **Budget** and **Recall** columns. BB Live adds a shortcut to draft a smaller experiment and draws bars beside measured scores. The shortcut preserves any existing draft. Sending still requires a click on **Send**.
+
 ## Run locally
 
 Use macOS 26 or later, a Swift toolchain with the macOS 26 SDK, Python 3.10 or later, and the BB CLI at `~/.bb/bin/bb`. Your BB session must already have access to Orchestrator. Check that `~/.bb/bin/bb orchestrator status` lists a Chief of Staff and your leads.
@@ -70,6 +76,8 @@ Before submitting, the worker checks the recipient against Orchestrator, validat
 ## Verify
 
 The first two checks use synthetic data. The browser test uses the repository's Playwright Core dependency or an absolute path to an installed package via `PLAYWRIGHT_CORE`. Supply a compatible Chromium executable via `CHROME_PATH` if needed. Set `BB_TEST_SHOTS` to an output directory for screenshots.
+
+Private builds can package a standalone local simulation at `Contents/Resources/demo/simulation.html` before signing. When present, **BB Live → Open Simulation** launches it in a separate instance with ephemeral storage, without the native message bridge or the Python worker. Use `--demo --verify` to check that build. The example does not bundle private project scenarios.
 
 ```sh
 python3 -B -m unittest discover -s tests

@@ -130,23 +130,32 @@ function updateCard(x) {
   const color = hot ? "warn" : x.kind === "wait" ? "quiet" : x.pr ? "blue" : "ok";
   const glyph = hot ? "alert" : x.kind === "wait" ? "clock" : x.pr ? "branch" : "pulse";
   const plan = x.plan && planMeter(x.plan);
-  const value = x.progress ? x.progress.percent + "%" : plan?.value;
-  const count = value ? '<b class="digits ok">' + h(value) + "</b>" : "";
+  const count = plan ? '<b class="digits ok">' + h(plan.value) + " steps</b>" : "";
+  const dial = x.progress
+    ? '<span class="runDial" style="--progress:' +
+      x.progress.percent +
+      '%"><b>' +
+      x.progress.percent +
+      "%</b></span>"
+    : "";
   const detail = x.row !== t ? name(x.row) + " · " + x.detail : x.detail;
   return (
     '<article class="update ' +
     color +
+    (x.progress ? " measuredRun" : "") +
     '">' +
     button(
       "project",
       line(icon(glyph, 14) + "<span>" + h(x.label) + "</span>" + spacer + count, "signal") +
+        dial +
         '<strong class="one">' +
         h(name(t)) +
         "</strong>" +
-        (x.progress ? meter(x.progress.percent) : plan?.bar || "") +
+        (plan?.bar || "") +
         '<span class="caption">' +
         h(shortText(detail, 120)) +
-        "</span>",
+        "</span>" +
+        (x.progress ? meter(x.progress.percent) : ""),
       "openUpdate",
       x.row.id,
       'title="' + h(detail) + '"',

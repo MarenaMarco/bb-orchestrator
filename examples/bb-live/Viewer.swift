@@ -7,6 +7,20 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
   var page: WKWebView!
 
   var verification = CommandLine.arguments.contains("--verify")
+  let simulation = CommandLine.arguments.contains("--demo")
+  var demoURL: URL? {
+    Bundle.main.url(forResource: "simulation", withExtension: "html", subdirectory: "demo")
+  }
+  var startURL: URL? {
+    simulation ? demoURL : Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web")
+  }
+
+  @objc func openDemo() {
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
+    configuration.arguments = ["--demo"]
+    NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let menu = NSMenu()
@@ -15,6 +29,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     appMenu.addItem(
       withTitle: "Quit BB Live", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     root.submenu = appMenu
+    if !simulation && demoURL != nil {
+      appMenu.addItem(withTitle: "Open Simulation", action: #selector(openDemo), keyEquivalent: "d").target = self
+      appMenu.addItem(.separator())
+    }
     let item = menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "")
     let edit = NSMenu(title: "Edit")
     for (title, action, key) in [
@@ -26,7 +44,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     item.submenu = edit
     NSApp.mainMenu = menu
     let config = WKWebViewConfiguration()
-    config.userContentController.add(self, name: "live")
+    if simulation {
+      config.websiteDataStore = .nonPersistent()
+    } else {
+      config.userContentController.add(self, name: "live")
+    }
     if verification {
       config.websiteDataStore = .nonPersistent()
       config.userContentController.addUserScript(
@@ -40,7 +62,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     window = NSWindow(
       contentRect: rect, styleMask: [.titled, .closable, .resizable, .miniaturizable],
       backing: .buffered, defer: false)
-    window.title = "BB Live  /  Projects"
+    window.title = simulation ? "BB Live  /  Simulation · Local only" : "BB Live  /  Projects"
     window.appearance = NSAppearance(named: .darkAqua)
     window.minSize = NSSize(width: 520, height: 600)
     page = WKWebView(frame: rect, configuration: config)
@@ -51,7 +73,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
       window.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
     }
-    let path = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web")!
+    guard let path = startURL else { exit(3) }
     if verification {
       print("Loading local app")
       fflush(stdout)
@@ -128,13 +150,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
       decisionHandler(.cancel)
       return
     }
-    let file = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web")!
-    if url.isFileURL && url.standardizedFileURL.path == file.standardizedFileURL.path {
+    if url.isFileURL && url.standardizedFileURL.path == startURL?.standardizedFileURL.path {
       decisionHandler(.allow)
       return
     }
     decisionHandler(.cancel)
-    guard action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+    guard !simulation, action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
       url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
       url.query == nil, url.fragment == nil, !verification
     else { return }
@@ -148,6 +169,19 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     if safe { NSWorkspace.shared.open(url) }
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    if simulation {
+      if verification {
+        webView.evaluateJavaScript("""
+            !window.webkit?.messageHandlers?.live && document.querySelectorAll('#leads .person').length > 0 &&
+            !!document.querySelector('#updates .runDial') && !!document.querySelector('button.topic')
+            """) { value, _ in
+          let ok = value as? Bool == true
+          print("Isolated simulation", ok ? "passed" : "failed")
+          exit(ok ? 0 : 6)
+        }
+      }
+      return
+    }
     if !loaded {
       loaded = true
       NSWorkspace.shared.notificationCenter.addObserver(
@@ -199,7 +233,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     return String(decoding: data, as: UTF8.self)
   }
   func start() {
-    guard worker?.isRunning != true else { return }
+    guard !simulation, worker?.isRunning != true else { return }
     let p = Process()
     let pipe = Pipe()
     let out = Pipe()
@@ -270,6 +304,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             const click=a=>document.querySelector('[data-action="'+a+'"]').click()
             const len=q=>document.querySelectorAll(q).length
             if(!len('.msg')||!len('#leads .person'))throw new Error('Missing messages or leads')
+            if (len('#history .topics') !== len('#history .msg:not(.me)'))
+              throw new Error('Missing project context')
             const meters = document.querySelectorAll('#leads .task .meter')
             if (meters.length !== len('#leads .person') ||
                 [...meters].some(m => !m.offsetWidth || !m.offsetHeight))
@@ -288,10 +324,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             if(!len('#options button'))throw new Error('Missing models')
             click('picker')
             click('usage')
-            return [len('.msg'),len('#leads .person'),meters.length,len('#leads .planMeter'),len('#providers button'),len('#options button')]
+            return [len('.msg'),len('#leads .person'),meters.length,len('#leads .planMeter'),len('#providers button'),len('#options button'),len('.topics'),len('button.topic')]
             """
           print(
-            "Messages, leads, progress bars, plan bars, providers, models",
+            "Messages, leads, progress bars, plan bars, providers, models, tagged replies, project links",
             try await page.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
               ?? "nil")
           fflush(stdout)

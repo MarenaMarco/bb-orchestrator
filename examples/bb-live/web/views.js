@@ -70,17 +70,16 @@ function comparisonTables(safe) {
     }
     const head = heads.map((c) => '<th scope="col">' + c + "</th>").join("");
     let body = "";
+    const records = [];
     i++;
     while (row(lines[i + 1]).length === heads.length) {
-      body +=
-        "<tr>" +
-        row(lines[++i])
-          .map((c) => "<td>" + c + "</td>")
-          .join("") +
-        "</tr>";
+      const cells = row(lines[++i]);
+      records.push(cells);
+      body += "<tr>" + cells.map((c, j) => "<td>" + visualCell(heads[j], c) + "</td>").join("") + "</tr>";
     }
     html.push(
-      '<div class="comparison" tabindex="0"><table><thead><tr>' +
+      scopeControl(heads, records) +
+        '<div class="comparison" tabindex="0"><table><thead><tr>' +
         head +
         "</tr></thead><tbody>" +
         body +

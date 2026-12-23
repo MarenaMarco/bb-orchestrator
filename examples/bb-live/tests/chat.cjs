@@ -174,6 +174,54 @@ async function checkPlanRefresh(page, shot) {
   await page.evaluate(() => window.liveReceive({ kind: "board", data: window.testBoard }));
 }
 
+async function checkProjectTags(page) {
+  await page.evaluate(() => {
+    const data = structuredClone(window.testBoard);
+    data[3].title = "VAR";
+    window.tagHistory = state().messages;
+    window.histories = {
+      thr_0: [
+        { role: "user", text: "What about VAR?" },
+        { role: "assistant", text: "VAR and Evaluation are running. VAR is ahead." },
+        { role: "assistant", text: "APP-2 and PR #42 passed." },
+        { role: "assistant", text: "A variable in ```VAR``` or var x = 4;" },
+        {
+          role: "assistant",
+          text: "Change the scope?\n| Experiment | Cases | Recall |\n|---|---|---|\n| A | 400 | 85% |\n| B | 400 | 91% |",
+        },
+      ],
+    };
+    window.liveReceive({ kind: "board", data });
+    requestHistory();
+  });
+  await page.waitForSelector("#history .draftScope");
+  assert.equal(await page.locator(".me .topic").count(), 0);
+  assert.equal(await page.locator("button.topic").count(), 3);
+  assert.equal(await page.locator(".topic.general").count(), 2);
+  assert.equal(await page.locator(".comparison .score").count(), 2);
+  await page.locator(".draftScope").click();
+  assert.match(await page.locator("#draft").inputValue(), /200 cases/);
+  await page.locator("#draft").fill("Don't replace this draft");
+  await page.locator(".draftScope").click();
+  await page.locator('.topic[data-value="thr_3"]').click();
+  assert.equal(await page.locator("#overview h1").innerText(), "VAR");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#draft").inputValue(), "Don't replace this draft");
+  assert.equal(await page.evaluate(() => window.testPosts.length), 0);
+  await page.locator("#draft").fill("");
+  await page.evaluate(() => {
+    const data = structuredClone(window.testBoard);
+    data[3].summary = "PR #42 and APP-2";
+    window.liveReceive({ kind: "board", data });
+  });
+  assert.equal(await page.locator(".msg").nth(2).locator("button.topic").count(), 0);
+  await page.evaluate(() => {
+    window.histories = { thr_0: window.tagHistory };
+    window.liveReceive({ kind: "board", data: window.testBoard });
+    requestHistory();
+  });
+}
+
 async function exercise(page) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -336,6 +384,7 @@ async function exercise(page) {
   await shot("inline");
   await checkLeadMeters(page, shot);
   await checkPlanRefresh(page, shot);
+  await checkProjectTags(page);
   await page.locator("#draft").fill("Preserve this draft");
   await click('#updates .openUpdate[data-value="thr_1"]');
   await page.waitForSelector("#project .talk");

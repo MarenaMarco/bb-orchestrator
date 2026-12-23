@@ -11,6 +11,7 @@ let board = [],
   serial = 0;
 const current = () => board.find((t) => t.id === active);
 const state = () => sessions.get(active);
+let lastTagSources = "";
 function session(id) {
   if (!sessions.has(id))
     sessions.set(id, {
@@ -140,6 +141,7 @@ function drawHistory(reset = false) {
   const near = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 72;
   const top = stream.scrollTop,
     oldHeight = stream.scrollHeight;
+  const index = t.role === "cos" ? projectIndex() : null;
   const rows = s.messages.map((m, i) => {
     const me = m.role === "user";
     if (me) return '<div class="msg me">' + markup(m.text) + "</div>";
@@ -150,6 +152,7 @@ function drawHistory(reset = false) {
           "<b>" +
           h(name(t)) +
           "</b>" +
+          projectTags(index, m.text) +
           spacer +
           button("copy", icon("copy", 14), "copy", i, 'aria-label="Copy message"'),
       ) +
@@ -335,6 +338,12 @@ function sent(s, reply) {
 function receive(x) {
   if (x.kind === "labels") {
     Object.assign(labels, x.data);
+    if (current()) {
+      navigation();
+      drawHistory();
+      drawUpdates();
+      renderProject();
+    }
     return;
   }
   if (x.kind === "recap") {
@@ -360,6 +369,23 @@ function receive(x) {
         }
       }
       board = x.data;
+      // Compare complete snapshots. The intermediate board can omit excerpts
+      // and must not clear links or mask a subsequent reassignment.
+      if (!x.partial && current()?.role === "cos") {
+        const signature = JSON.stringify(
+          board.map((r) => [
+            r.id,
+            r.address,
+            r.parent,
+            r.role,
+            r.title,
+            r.stale,
+            workRefs(r.summary || ""),
+          ]),
+        );
+        if (signature !== lastTagSources) drawHistory();
+        lastTagSources = signature;
+      }
       $("sync").textContent = x.partial ? "Syncing…" : new Date().toLocaleTimeString("en-GB");
       const t = board.find((r) => r.role === "cos");
       if (!active && t) load(t.id);
@@ -566,6 +592,17 @@ document.addEventListener("click", (e) => {
     if (r) sheet(name(r), "detail", detailsOf(r));
   }
   if (!current()) return;
+  if (a === "scopeDraft" && !inspecting && !s.pending.send && /^\d{1,6}$/.test(v)) {
+    const draft = $("draft");
+    const text = "Use " + v + " cases per experiment. Update the plan and show the new budget.";
+    if (!draft.value.trim()) {
+      draft.value = text;
+      draft.dispatchEvent(new Event("input"));
+    }
+    draft.focus();
+    if (draft.value === text) draft.setSelectionRange(4, 4 + v.length);
+    return;
+  }
   if (a === "requests") {
     sheet("Open requests", "requests", "");
     drawPins();
