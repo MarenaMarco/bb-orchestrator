@@ -1,0 +1,56 @@
+# BB Live
+
+An optional macOS companion for an existing BB Orchestrator workspace. Open directly into the Chief of Staff conversation, or select a project lead to talk to that lead in the existing BB thread. The example lives outside the plugin build and needs no changes to a BB installation.
+
+![A sample Chief of Staff conversation comparing three experiments beside the Activity panel](docs/activity.png)
+
+*Screenshots use the synthetic workspace in the browser test.*
+
+## Run locally
+
+Use macOS 26 or later, a Swift toolchain with the macOS 26 SDK, Python 3.10 or later, and the BB CLI at `~/.bb/bin/bb`. Your BB session must already have access to Orchestrator. Check that `~/.bb/bin/bb orchestrator status` lists a Chief of Staff and your leads.
+
+From this directory, build the ad hoc signed app and launch the executable.
+
+```sh
+bash build.sh
+./build/BB-Live.app/Contents/MacOS/BB-Live
+```
+
+The executable forwards `BB_SERVER_URL` if your CLI uses it. Launch from the same shell in that case. Otherwise you can open the app from Finder. The app does not register a plugin, listen on a port or install a background service. Quit with ⌘Q.
+
+## Try it
+
+- Select a lead's name to open chat. Select the status beneath the name to see evidence, possible blockers, next steps and child threads.
+- Toggle **Activity** to check other projects alongside the current thread. The desktop layout remembers the panel state. Click **Usage** for thread context and any limits reported by the provider.
+- Compare experiments in chat using a Markdown table with outer pipes. Code blocks and table contents are inert.
+- Click the model name to search the current host's catalog. Only the existing thread's provider can run a message. The other tabs are previews. Reasoning and Fast mode appear when supported.
+
+![Model picker showing provider tabs, search, reasoning and Fast mode](docs/picker.png)
+
+**Send posts to the real BB thread and can start paid work.** Return in the text area inserts a line break. Changing a selection or switching threads does not submit anything. The client keeps separate drafts and choices in memory for each thread. Each submission includes the selected model and applicable execution options. BB controls how options are retained and how a busy thread processes queued work.
+
+Before submitting, the worker checks the recipient against Orchestrator, validates the current thread and matches the selection to the host catalog. The text goes to `bb thread tell` on stdin with queue mode. An ambiguous response locks the draft until you check the thread. There is no automatic retry. An accepted request stays pinned while the app waits for a matching message and a subsequent reply. This is a text-based heuristic within the current session.
+
+## Data and limitations
+
+- The Swift host loads bundled HTML in WebKit. The Python worker uses the CLI and communicates over pipes. It refreshes the project list roughly every 30 seconds and the visible conversation every 10 seconds, with background reads for pending replies. A failed read can leave cached information on screen.
+- This is a text conversation view. It reads recent User and Assistant entries from BB's minimal log. Use BB for attachments, full event history, approvals and provider changes. Message filtering is best effort. Treat the window as private.
+- Counts come from explicit run counters or percentages in the latest output. They can be stale. Open details for the source excerpt. The client does not estimate completion from elapsed time or a PR's check count.
+- Local rules handle English and Italian updates. When Apple Foundation Models is available, it can shorten extracted fields on device. Inspect the excerpt before acting on a summary. Messages stay in their original language.
+- The example runs with BB alone. Optional ticket, pull request and historical report panels appear only with a separately packaged, trusted local feed adapter. No personal configuration, credentials or external account adapters are bundled.
+
+## Verify
+
+The first two checks use synthetic data. The browser test uses the repository's Playwright Core dependency or an absolute path to an installed package via `PLAYWRIGHT_CORE`. Supply a compatible Chromium executable via `CHROME_PATH` if needed. Set `BB_TEST_SHOTS` to an output directory for screenshots.
+
+```sh
+python3 -B -m unittest discover -s tests
+node tests/chat.cjs
+```
+
+For a read-only smoke test on an authenticated workspace, build the app and run the command below. It uses an ephemeral web view, checks history, leads, models, context and usage, and disables delivery in both the host and the worker.
+
+```sh
+./build/BB-Live.app/Contents/MacOS/BB-Live --verify
+```
