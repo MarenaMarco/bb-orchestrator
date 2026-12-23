@@ -89,14 +89,16 @@ process.stdout.write("[]");
   };
 
   /** One plugin load over that database: services started on demand, tools captured, gh answered from fixtures. */
-  async function load(opts: { feedback: boolean; settings?: Record<string, unknown> }) {
+  async function load(opts: { feedback: boolean; settings?: Record<string, unknown>; read?: (signal: AbortSignal) => Promise<unknown> }) {
+    const listeners: ((patch: Record<string, unknown>) => void)[] = [];
     const tools = new Map<string, { execute: (p: unknown, c: { threadId: string }) => Promise<{ content: { text: string }[]; isError?: boolean }> }>();
     const services = new Map<string, { start: (signal: AbortSignal) => Promise<void> }>();
     const db = Object.assign(new DatabaseSync(dbFile), { name: dbFile });
     const kv = new Map<string, unknown>();
     const logs: string[] = [];
     const noop: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? undefined : noop), apply: () => noop });
-    const host = { call: async (method: keyof typeof prHostDefs, input: unknown) => {
+    const host = { call: async (method: keyof typeof prHostDefs, input: unknown, o: { signal: AbortSignal }) => {
+      if (opts.read && method === "prs.feedback") return opts.read(o.signal);
       const request = prHostDefs[method].input.parse(input);
       const result = await (prHandlers as Record<string, (i: unknown) => Promise<unknown>>)[method]!(request);
       return prHostDefs[method].output.parse(result);
@@ -117,7 +119,7 @@ process.stdout.write("[]");
               define: (schema: Record<string, { default: unknown }>) => {
                 const v: any = Object.fromEntries(Object.entries(schema).map(([key, d]) => [key, d.default]));
                 Object.assign(v, { stateDir: join(root, "state"), projectsDir: projects, memoryConfig: "", prPollMinutes: 1, prFeedback: opts.feedback, dreamsEnabled: false, ...(opts.settings ?? {}) });
-                return { get: async () => v, onChange: () => {} };
+                return { get: async () => v, onChange: (f: (next: unknown) => void) => void listeners.push((patch) => f({ ...v, ...patch })) };
               },
             };
           if (k === "storage") return { database: () => db, kv: { get: async (key: string) => kv.get(key) ?? null, set: async (key: string, value: unknown) => void kv.set(key, value) } };
@@ -132,7 +134,7 @@ process.stdout.write("[]");
       },
     );
     await plugin(bb);
-    return { tools, services, logs, db };
+    return { tools, services, logs, db, change: (patch: Record<string, unknown>) => listeners.forEach((f) => f(patch)) };
   }
 
   /** Start one background service until `want` is true (or the deadline), then stop it. */
@@ -359,4 +361,34 @@ test("on: GitHub's rate limit pauses the reads and leaves the facts it had", asy
   } finally {
     process.env.PATH = path;
   }
+});
+
+test("turned off during a read: that read is stopped, and no other pull request is read", async () => {
+  const i = install();
+  i.seed((e, cos) => void e.watchAdd(cos, { to: "lead:alpha", pr: URL9, when: "merged", note: "merge it too" }));
+  let reads = 0;
+  let stopped = false;
+  const h = await i.load({
+    feedback: true,
+    read: (signal) => new Promise((_, reject) => {
+      reads++;
+      signal.addEventListener("abort", () => { stopped = true; reject(new Error("stopped")); }, { once: true });
+    }),
+  });
+  const running = i.feedback(h, () => stopped, 3_000);
+  while (reads === 0) await new Promise((r) => setTimeout(r, 10));
+  h.change({ prFeedback: false });
+  await running;
+  assert.equal(reads, 1);
+  assert.equal(reports(h.db).length, 0);
+});
+
+test("turned off while the plugin was not running: the next start clears the facts and the waiting reports", async () => {
+  const i = install();
+  i.seed((e, _cos, worker) => {
+    e.prFeedbackApply([{ url: URL7, record: { v: 2, baselined: true, reviews: [], red: null, conflict: null, notes: [], held: [], updatedAt: 1 } }], [{ recipient: worker.address, key: "prfb:x", ref: URL7, body: "a report", severity: "ACTION" }]);
+  });
+  const h = await i.load({ feedback: false });
+  assert.equal((h.db.prepare(`SELECT COUNT(*) AS n FROM pr_feedback`).get() as { n: number }).n, 0);
+  assert.equal((h.db.prepare(`SELECT state FROM items WHERE body = 'a report'`).get() as { state: string }).state, "closed");
 });

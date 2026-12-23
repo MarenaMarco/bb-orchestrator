@@ -121,7 +121,7 @@ bb plugin config orchestrator set prFeedback true
 
 Digests arrive as untrusted external mail, so a held project holds them and a busy turn queues them; a long one is read
 in parts with `orch_inbox(id, part=N)`. Turning it on does not replay old reviews, but it does report the blockers that
-are already standing. Turning it off clears the kept facts. See [docs/pr-feedback.md](docs/pr-feedback.md) for the rules
+are already standing. Turning it off clears the kept facts and withdraws unread digests. See [docs/pr-feedback.md](docs/pr-feedback.md) for the rules
 and the bounds.
 
 ## Set up Multiplayer

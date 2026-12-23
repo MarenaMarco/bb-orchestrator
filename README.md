@@ -274,7 +274,8 @@ on it (a busy lead does not count as work). The first read reports the blockers 
 them, and anything GitHub did not answer is kept as unknown rather than reported as clear. Approvals and readiness stay
 with the existing PR notices. Digests arrive as untrusted external mail, with GitHub's titles, branches, check names and
 review text quoted as data, and long ones are read in parts. Reports are delivered once, survive a restart, and are not
-replayed when the owning thread changes; turning the setting off clears the kept facts. It reads with the machine's own
+replayed when the owning thread changes; turning the setting off clears the kept facts
+and withdraws unread digests. It reads with the machine's own
 `gh` login, in its own service outside the clock, and never writes: no comments, labels, review requests, fixes or
 merges.
 

@@ -102,8 +102,9 @@ export async function prFeedbackPass(
 
   const records: { url: string; record: FbRecord | null }[] = [];
   const groups = new Map<string, { url: string; group: FbGroup }[]>();
+  const stopped = () => opts.signal?.aborted === true || opts.enabled?.() === false;
   for (const t of ordered) {
-    if (opts.signal?.aborted) break;
+    if (stopped()) break;
     if (opts.deadline !== undefined && now() > opts.deadline) break;
     if (pause.active()) {
       out.skipped++;
@@ -116,7 +117,7 @@ export async function prFeedbackPass(
     } catch (e) {
       reading = { outcome: "unavailable", message: errText(e) };
     }
-    if (opts.signal?.aborted) break;
+    if (stopped()) break;
     if (reading.outcome !== "available") {
       out.failed++;
       const message = reading.message ?? "";

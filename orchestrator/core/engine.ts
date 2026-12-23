@@ -7013,12 +7013,24 @@ export class Engine {
     return this.prFeedbackApply([{ url, record }], notice === null ? [] : [notice])[0] ?? null;
   }
 
-  /** Forgets every kept feedback fact (the setting is off: no state survives it). Reports already enqueued stay mail. */
+  /**
+   * The setting is off: the kept facts go, and so does every report not yet read. The keys go too, so turning it on
+   * again tells what still stands. A report bb already queued for a thread can't be taken back, so its row stays true.
+   */
   prFeedbackClear(): number {
-    const r = this.db.prepare(`DELETE FROM pr_feedback`).run() as { changes?: number | bigint };
-    const n = Number(r.changes ?? 0);
-    if (n > 0) this.ports.changed();
-    return n;
+    const sender = `external:${FEEDBACK_SOURCE}`;
+    const [facts, reports] = tx(this.db, () => {
+      const facts = Number((this.db.prepare(`DELETE FROM pr_feedback`).run() as { changes: number | bigint }).changes);
+      const open = this.db.prepare(`SELECT id FROM items WHERE sender = ? AND state IN ('pending','delivered','dead')`).all(sender) as { id: string }[];
+      for (const { id } of open) {
+        this.closeItems(`id = ?`, [id], "superseded", "PR feedback was turned off");
+        this.batch.dropped(id);
+      }
+      this.db.prepare(`UPDATE items SET send_key = NULL WHERE sender = ? AND send_key IS NOT NULL`).run(sender);
+      return [facts, open.length];
+    });
+    if (facts + reports > 0) this.ports.changed();
+    return facts;
   }
 
   private itemByKey(sender: string, key: string): Item | null {

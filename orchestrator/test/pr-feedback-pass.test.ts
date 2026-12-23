@@ -412,3 +412,44 @@ test("the digest's preview of a long review is closed before the Orchestrator's 
     assert.ok(text.includes(UNTRUSTED_LABEL) && close > text.indexOf(UNTRUSTED_LABEL), text);
   }
 });
+
+test("turned off between two pull requests, the pass reads no more of them", async () => {
+  const s = setup();
+  hold(s.e, s.worker);
+  hold(s.e, s.worker, URL8, "env-2");
+  let on = true;
+  let reads = 0;
+  const read = async (url: string) => {
+    reads++;
+    on = false;
+    return { outcome: "available" as const, read: reading({ url }) };
+  };
+  await prFeedbackPass(s.e, { read }, { now: () => T0, log: () => {}, enabled: () => on });
+  assert.equal(reads, 1);
+  assert.equal(s.notices().length, 0);
+});
+
+for (const batchInbox of [true, false])
+  test(`turned off, a report still waiting is withdrawn; turned on again, the blocker is told afresh (batchInbox ${batchInbox})`, async () => {
+    const s = setup();
+    s.e.settings = { ...s.e.settings, batchInbox };
+    hold(s.e, s.worker);
+    s.e.setHold("alpha", true);
+    await prFeedbackPass(s.e, io(() => reading()), { now: () => T0, log: () => {} });
+    const { id } = s.notices("thread:alpha:1")[0]!;
+    s.e.prFeedbackClear();
+    s.e.setHold("alpha", false);
+    s.e.setStatus("T-w1", "idle");
+    const told = () => s.delivered.filter((it) => batchInbox || it.sender.startsWith("external:")).length;
+    const flush = async () => {
+      await s.e.flush();
+      s.advance(130_000);
+      await s.e.flush();
+    };
+    await flush();
+    assert.equal(told(), 0, "nothing goes out after it is off");
+    assert.equal((s.db.prepare(`SELECT outcome FROM items WHERE id = ?`).get(id) as { outcome: string }).outcome, "superseded");
+    await prFeedbackPass(s.e, io(() => reading()), { now: () => T0 + 60_000, log: () => {} });
+    await flush();
+    assert.equal(told(), 1);
+  });

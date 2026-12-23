@@ -46,8 +46,9 @@ Use `orch_inbox(id=…, part=N)` to read a long digest; the inbox's cursor ack s
 
 Each event is delivered once. The inbox item is keyed by the events it carries and written together with the pull
 request's facts, so a repeated poll, a restart, or a change of owning thread neither loses a report nor delivers one
-twice. Turning the setting off clears the kept facts, and a pass that was already reading when it went off writes
-nothing, so no late digest arrives.
+twice. Turning the setting off stops a pass that is reading, clears the kept facts and withdraws every digest nobody has
+read yet. If it was turned off while the plugin was stopped, the next start does the same. Only a digest bb already
+queued for a busy thread still arrives. Turned on again, it starts afresh and reports the blockers standing then.
 
 ## GitHub access and limits
 

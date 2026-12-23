@@ -313,8 +313,8 @@ export default async function plugin(bb: BbPluginApi) {
   });
   await retireClearSetting(retired, (m) => bb.log.warn(m));
   let cfg = await settings.get();
-  // Bumped whenever `prFeedback` changes: a pass that started under the old value may not write anything.
-  let feedbackEpoch = 0;
+  /** The PR feedback pass now reading; aborted when the setting changes, so it reads and writes nothing more. */
+  let feedbackPass: AbortController | null = null;
   let lastPack: { text: string; pack: Settings["personas"] } = { text: "null", pack: null };
   const loadPack = (path: string): Settings["personas"] => {
     let pack: Settings["personas"] = null;
@@ -472,6 +472,7 @@ export default async function plugin(bb: BbPluginApi) {
     }, deliver, mirror, changed, log: (m) => bb.log.warn(m), cardUp: (d) => void pushCard(d), delivered: (d) => void pushDelivered(d), files: () => ({ dir: join(stateDir(), "deliverables"), kept: join(stateDir(), "threads") }), readPr: (url, signal) => openPrs.readWait(url, signal), releaseHostOfflineWake: (a, queuedMessageId, claim) => releaseHostOfflineWake(a, queuedMessageId, claim) },
     { ownerActionRecheckMs: Math.max(1, cfg.ownerActionRecheckHours * 3_600_000), ownerActionStaleMs: Math.max(1, cfg.ownerActionStaleHours * 3_600_000), escalateMs: cfg.escalateMinutes * 60_000, timeoutPlanRule: cfg.timeoutPlanRule?.trim() ?? "", resendMs: cfg.resendMinutes * 60_000, owner: cfg.ownerName, pokemon: cfg.pokemon, scopeDiscussion: cfg.scopeDiscussion, batchInbox: cfg.batchInbox, inboxDebounceMs: Math.min(60000, Math.max(0, cfg.inboxDebounceMs || 2000)), inboxGapMs: gapMs(cfg.inboxGapMs), inboxSteerAfterMs: steerMs(cfg.inboxSteerAfterMs), personas: loadPack(cfg.personaPack) },
   );
+  if (cfg.prFeedback !== true) engine.prFeedbackClear();
   validateTimeoutPlanRule = (id) => engine.timeoutPlanRuleProblem(id);
   const openPrs = registerOpenPrs(bb, engine, () => cfg);
   const boardSince = registerBoardSince(bb, { db, engine, login: () => cfg.githubLogin, mark, sleep });
@@ -557,8 +558,7 @@ export default async function plugin(bb: BbPluginApi) {
     const feedbackFlip = next.prFeedback !== cfg.prFeedback;
     cfg = next;
     if (feedbackFlip) {
-      feedbackEpoch++;
-      // Turning it off leaves no fact behind, and a pass already reading writes nothing under the new epoch.
+      feedbackPass?.abort();
       if (next.prFeedback !== true) {
         const cleared = engine.prFeedbackClear();
         bb.log.info(`pr feedback: off; cleared ${cleared} kept pull request record(s)`);
@@ -3238,19 +3238,17 @@ export default async function plugin(bb: BbPluginApi) {
   bb.background.service("pr-feedback", {
     async start(signal) {
       if (signal.aborted) return;
-      let wasOn = cfg.prFeedback === true;
       while (!signal.aborted) {
         const started = Date.now();
-        const epoch = feedbackEpoch;
         if (cfg.prFeedback === true && cfg.prPollMinutes > 0 && !prFeedbackRunning) {
-          wasOn = true;
           prFeedbackRunning = true;
+          const pass = (feedbackPass = new AbortController());
+          const passSignal = AbortSignal.any([signal, pass.signal]);
           try {
-            const r = await prFeedbackPass(engine, { read: (url, pass) => openPrs.readFeedback(url, signal, pass) }, {
-              signal,
+            const r = await prFeedbackPass(engine, { read: (url, passId) => openPrs.readFeedback(url, passSignal, passId) }, {
+              signal: passSignal,
               pause: prFeedbackPause,
               attempts: prFeedbackAttempts,
-              enabled: () => feedbackEpoch === epoch && cfg.prFeedback === true,
               deadline: started + FEEDBACK_PASS_BUDGET_MS,
               log: (m) => bb.log.info(m),
             });
@@ -3260,11 +3258,6 @@ export default async function plugin(bb: BbPluginApi) {
           } finally {
             prFeedbackRunning = false;
           }
-        } else if (wasOn && cfg.prFeedback !== true) {
-          // the settings change clears it too; this covers a value that changed without an onChange
-          wasOn = false;
-          const cleared = engine.prFeedbackClear();
-          if (cleared > 0) bb.log.info(`pr feedback: off; cleared ${cleared} kept pull request record(s)`);
         }
         const every = Math.max(1, cfg.prPollMinutes > 0 ? cfg.prPollMinutes : 5) * 60_000;
         await sleep(Math.max(1_000, every - (Date.now() - started)), signal);
