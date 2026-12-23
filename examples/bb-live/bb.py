@@ -53,6 +53,11 @@ def board_rows(raw):
                 id=tid, address=addr, role=role, parent=parent, state=status
             )
     require(any(r["role"] == "cos" for r in rows.values()))
+    count = re.search(r"Needs you: (\d+) card\(s\)", raw)
+    if count:
+        next(r for r in rows.values() if r["role"] == "cos")["decisions"] = int(
+            count[1]
+        )
     return rows
 
 
@@ -97,6 +102,51 @@ def transcript(tid, limit):
         "messages": parse_log(raw),
         "older": "(Showing the newest" in raw and limit < 100,
     }
+
+
+def pending_questions(tid):
+    """Extract only the visible question or title. Never copy an approval payload."""
+    items = read("thread", "interactions", "list", tid)
+    result = []
+    for item in items:
+        if item.get("status") != "pending" or item.get("threadId") != tid:
+            continue
+        payload = item.get("payload") or {}
+        title = payload.get("title") or ""
+        # Plugin requests can be secure forms. Do not expose field names or values.
+        if payload.get("kind") == "plugin" or re.search(
+            r"(?i)\b(?:secrets?|credentials?|passwords?|login code|otp|verification code|api key)\b",
+            str(title),
+        ):
+            result.append("Private input required · Complete in BB")
+            continue
+        prompts = [
+            q.get("prompt")
+            for q in (payload.get("questions") or [])
+            if isinstance(q, dict) and q.get("prompt")
+        ]
+        for title in prompts or [title]:
+            if isinstance(title, str) and title.strip():
+                result.append(redact(title.strip())[:240])
+    return result[:8]
+
+
+def recent_updates(tid):
+    """Only return short, distinct lead excerpts for the project overview."""
+    entries = transcript(tid, 8)["messages"]
+    updates = []
+    for entry in reversed(entries):
+        text = entry["text"].strip()
+        if entry["role"] != "assistant" or len(text) < 22:
+            continue
+        if re.fullmatch(r"(?:project |lead )?status updated[.!]?", text, re.I):
+            continue
+        excerpt = text[:420] + ("…" if len(text) > 420 else "")
+        if excerpt not in updates:
+            updates.append(excerpt)
+        if len(updates) == 3:
+            break
+    return updates
 
 
 def catalog(provider, env):
@@ -191,6 +241,9 @@ class Workspace:
                     host=t.get("environmentHostId"),
                     provider=t.get("providerId"),
                     pending=bool(t.get("hasPendingInteraction")),
+                    commands=a.get("activeBackgroundCommandCount") or 0,
+                    agents=a.get("activeBackgroundAgentCount") or 0,
+                    workflows=a.get("activeWorkflowCount") or 0,
                     active=bool(
                         t.get("status") in ("active", "running", "busy")
                         or a.get("activeBackgroundCommandCount")
@@ -229,14 +282,36 @@ class Workspace:
 
         def snapshot():
             return [
-                {**r, **self.outputs.get(tid, (None, None, {}))[2]}
+                {
+                    **r,
+                    **(
+                        self.outputs[tid][2]
+                        if tid in self.outputs and self.outputs[tid][0] == r["updated"]
+                        else {}
+                    ),
+                }
                 for tid, r in rows.items()
             ]
 
         publish(snapshot())
+
+        def enrich(row):
+            if row["pending"]:
+                try:
+                    row["questions"] = pending_questions(row["id"])
+                except Exception:
+                    row["questions"] = []
+            if row["role"] == "cos":
+                return {}
+            return self.excerpt(row)
+
         with ThreadPoolExecutor(3) as pool:
-            targets = [r for r in rows.values() if r["role"] == "lead" or r["active"]]
-            results = list(pool.map(self.excerpt, targets))
+            targets = [
+                r
+                for r in rows.values()
+                if r["role"] == "lead" or r["active"] or r["pending"]
+            ]
+            results = list(pool.map(enrich, targets))
             for r, detail in zip(targets, results):
                 if detail.get("stale"):
                     self.outputs.pop(r["id"], None)

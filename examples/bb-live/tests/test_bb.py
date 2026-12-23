@@ -248,3 +248,55 @@ else:
             self.assertEqual(body, PACKET["text"])
             self.assertNotIn(body, args)
             self.assertNotIn("--service-tier", args)
+
+
+class ProjectOverview(unittest.TestCase):
+    def test_decisions_exclude_triage_and_deferrals(self):
+        rows = board_rows(
+            STATUS
+            + "\nNeeds you: 2 card(s), 5 being triaged, 7 deferred; dead letters: 1"
+        )
+        self.assertEqual(rows["thr_example"]["decisions"], 2)
+        self.assertNotIn("decisions", rows["thr_project"])
+
+    @patch("bb.transcript")
+    def test_overview_only_keeps_short_distinct_lead_updates(self, history):
+        from bb import recent_updates
+
+        response = "The test run is ready to review."
+        history.return_value = {
+            "messages": [
+                {"role": "user", "text": "private draft " * 8},
+                {"role": "assistant", "text": "x" * 450},
+                {"role": "assistant", "text": response},
+                {"role": "assistant", "text": response},
+                {"role": "assistant", "text": "Project status updated."},
+            ]
+        }
+        self.assertEqual(recent_updates("thr_project"), [response, "x" * 420 + "…"])
+        history.assert_called_once_with("thr_project", 8)
+
+    @patch("bb.read")
+    def test_native_questions_keep_protected_fields_private(self, read):
+        from bb import pending_questions
+
+        def item(payload, status="pending", tid="thr_project"):
+            return dict(threadId=tid, status=status, payload=payload)
+
+        read.return_value = [
+            item(
+                {
+                    "kind": "plugin",
+                    "title": "Sign in",
+                    "data": {"fields": ["test field"]},
+                }
+            ),
+            item({"kind": "question", "questions": [{"prompt": "Which sample?"}]}),
+            item({"kind": "question", "title": "Other thread"}, tid="other"),
+            item({"kind": "question", "title": "Old request"}, status="resolved"),
+        ]
+        self.assertEqual(
+            pending_questions("thr_project"),
+            ["Private input required · Complete in BB", "Which sample?"],
+        )
+        read.assert_called_once_with("thread", "interactions", "list", "thr_project")

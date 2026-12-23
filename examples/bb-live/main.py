@@ -9,7 +9,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bb import Workspace, context, usage, transcript, require, redact  # noqa: E402
+from bb import Workspace, context, usage, transcript, require, redact, recent_updates  # noqa: E402
 
 
 output = threading.Lock()
@@ -35,6 +35,8 @@ def handle(ws, p):
             limit = p.get("limit", 12)
             require(limit in (12, 40, 100))
             result = transcript(tid, limit)
+        elif kind == "recap":
+            result = recent_updates(tid)
         elif kind == "settings":
             result = ws.settings(row)
         elif kind == "catalog":
