@@ -891,6 +891,10 @@ test("the runner CLI pushes a project refresh while its lead is asleep, without 
     };
     await waitFor(() => h.notices.length > 0);
     h.notices.length = 0;
+    const initial = await h.rpc.projects!(null) as import("../contract.ts").Projects;
+    const idle = initial.find(r => r.slug === "checks")!;
+    assert.equal(Object.hasOwn(idle, "runs"), false);
+    assert.equal(Object.hasOwn(idle, "reportedProgress"), false);
     assert.equal((await run(null, "start", "job-1", "10", "files")).exitCode, 1);
     assert.equal((await run("unknown", "start", "job-1", "10", "files")).exitCode, 1);
     assert.equal((await run(worker.threadId, "start", "job-1", "10", "files")).exitCode, 0);
@@ -899,6 +903,7 @@ test("the runner CLI pushes a project refresh while its lead is asleep, without 
     await waitFor(() => h.notices.some(n => n.tables?.includes("runner_progress")));
     const rows = await h.rpc.projects!(null) as import("../contract.ts").Projects;
     const row = rows.find(r => r.slug === "checks")!;
+    assert.equal(Object.hasOwn(row, "reportedProgress"), false);
     assert.equal(row.runs?.[0]?.done, 4);
     assert.equal(row.lead?.status, "idle");
     assert.equal(row.status, null);

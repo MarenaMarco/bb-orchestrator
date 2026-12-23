@@ -3730,6 +3730,9 @@ export default async function plugin(bb: BbPluginApi) {
       return projects.map((p) => {
         const lead = agents.find((a) => a.role === "lead" && a.project === p.slug && a.status !== "archived");
         const status = statuses.get(p.slug) ?? null;
+        const reporting = lead && p.heldAt == null && p.archivedAt == null ? lead : null;
+        const attempts = reporting && runs.get(reporting.threadId);
+        const report = reporting && leadReports.read(reporting.threadId, status?.updatedAt ?? 0, Date.now());
         return {
           slug: p.slug,
           name: projectDisplayName(p.slug),
@@ -3743,9 +3746,9 @@ export default async function plugin(bb: BbPluginApi) {
           threads: agents.filter((a) => a.role === "thread" && a.project === p.slug).length,
           openPlans: engine.openPlans(p.slug),
           status,
-          runs: lead && p.archivedAt == null && p.heldAt == null ? runs.get(lead.threadId) : undefined,
-          reportedProgress: lead && p.heldAt == null && p.archivedAt == null
-            ? leadReports.read(lead.threadId, status?.updatedAt ?? 0, Date.now()) : undefined,
+          // BB validates RPC results before serialization. Omit missing optional keys.
+          ...(attempts ? { runs: attempts } : {}),
+          ...(report ? { reportedProgress: report } : {}),
           summary: summaries.get(p.slug) ?? null,
           trail: trails.get(p.slug) ?? [],
           direct: direct.get(p.slug) ?? null,
