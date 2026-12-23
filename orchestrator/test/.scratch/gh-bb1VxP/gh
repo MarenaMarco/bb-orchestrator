@@ -1,9 +1,0 @@
-#!/usr/bin/env node
-import * as fs from "node:fs";
-const args = process.argv.slice(2);
-fs.appendFileSync("/workspace/bb-orchestrator/orchestrator/test/.scratch/gh-bb1VxP/calls.jsonl", JSON.stringify({ args, prompt: process.env.GH_PROMPT_DISABLED ?? null }) + "\n");
-const hit = JSON.parse(fs.readFileSync("/workspace/bb-orchestrator/orchestrator/test/.scratch/gh-bb1VxP/table.json", "utf8")).find((r) => r.args === args.join(" "));
-if (!hit) { process.stderr.write("unexpected: " + args.join(" ")); process.exit(9); }
-if (hit.stdout) process.stdout.write(hit.stdout);
-if (hit.stderr) process.stderr.write(hit.stderr);
-process.exit(hit.code ?? 0);
