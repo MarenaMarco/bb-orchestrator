@@ -40,7 +40,7 @@ import type { WaitView } from "./watchers.ts";
 import { canMarkOwnerBlocker, decodeStatus, type LeadStatus, normalizeStatus, sameWait, type StatusParams, STATUS_STALE_MS, statusLine } from "./status.ts";
 import { addressTask, assignTasks, linkCardPrs, linkDeliverablePrs, linkPr, prKey as prUrlKey, resolveTaskRef, taskRow, TaskError, waitTask, type TaskRow as WorkTaskRow } from "./tasks.ts";
 import { type Gathered, gatherForTick, prHolderProject, prStateKey, prStates, type PrState, readBoard, setBoardTurnReader, settleColumns, shippedLog } from "./work-board.ts";
-import { FEEDBACK_SOURCE, parseRecord as parseFeedbackRecord, type FbNotice, type FbRecord, type FeedbackTarget } from "./pr-feedback.ts";
+import { FEEDBACK_KEY, FEEDBACK_SOURCE, parseRecord as parseFeedbackRecord, type FbNotice, type FbRecord, type FeedbackTarget } from "./pr-feedback.ts";
 import { COLUMN_LABEL, type BoardColumn, type OwnerActionWrite, type WorkBoard } from "../contract.ts";
 import { confirmDrop, fileItem, type FileKind, markStaleFlagged, mergeTask, restoreTask, staleNotice, staleTasks, type StaleTask, type TidyAction, tidyList, TidyRefusal } from "./board-tidy.ts";
 import { backfillEvents, buildHistory, buildSummary, logEvent, logSince, SUMMARY_DONE_MS, type DecisionLite, type EventIn, type EventRow, type HistoryInput, type ProjectHistory, type ProjectSummary, type SummaryInput } from "./history.ts";
@@ -1907,7 +1907,7 @@ export class Engine {
       outcome = 'superseded', on_board = 0 WHERE id = ?`);
     for (const { id, project, ...r } of rows) {
       const lead = `lead:${project}`;
-      if (r.sender === `external:${FEEDBACK_SOURCE}` && this.liveAt(lead)) this.put({ recipient: lead, sender: r.sender, kind: "notice", ref: r.ref, body: r.body, key: r.send_key, needsAck: false, policy: { severity: "ACTION" } });
+      if (r.sender === `external:${FEEDBACK_SOURCE}` && r.send_key?.startsWith(FEEDBACK_KEY) && this.liveAt(lead)) this.put({ recipient: lead, sender: r.sender, kind: "notice", ref: r.ref, body: r.body, key: r.send_key, needsAck: false, policy: { severity: "ACTION" } });
       close.run(RETIRED_THREAD_CLOSE, this.nextDeadSeq(), now, now, id);
       this.batch.dropped(id);
     }
@@ -7019,12 +7019,12 @@ export class Engine {
     const sender = `external:${FEEDBACK_SOURCE}`;
     const [facts, reports] = tx(this.db, () => {
       const facts = Number((this.db.prepare(`DELETE FROM pr_feedback`).run() as { changes: number | bigint }).changes);
-      const open = this.db.prepare(`SELECT id FROM items WHERE sender = ? AND state IN ('pending','delivered','dead')`).all(sender) as { id: string }[];
+      const open = this.db.prepare(`SELECT id FROM items WHERE sender = ? AND send_key GLOB ? AND state IN ('pending','delivered','dead')`).all(sender, `${FEEDBACK_KEY}*`) as { id: string }[];
       for (const { id } of open) {
         this.closeItems(`id = ?`, [id], "superseded", "PR feedback was turned off");
         this.batch.dropped(id);
       }
-      this.db.prepare(`UPDATE items SET send_key = NULL WHERE sender = ? AND send_key IS NOT NULL`).run(sender);
+      this.db.prepare(`UPDATE items SET send_key = NULL WHERE sender = ? AND send_key GLOB ?`).run(sender, `${FEEDBACK_KEY}*`);
       return [facts, open.length];
     });
     if (facts + reports > 0) this.ports.changed();

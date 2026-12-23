@@ -13,6 +13,8 @@ export const NOTE_WINDOW_MS = 24 * 3_600_000;
 export const CLAIM_GRACE_MS = 60 * 60_000;
 
 export const FEEDBACK_SOURCE = "github-pr-feedback";
+/** Imported mail can carry the same sender but never this key. */
+export const FEEDBACK_KEY = "prfb:";
 
 export interface FbPr {
   url: string;
@@ -243,7 +245,7 @@ export function feedbackMessage(groups: readonly FbGroup[], now: number): string
 
 /** The events' own identities, so a retry or a reload finds the item already there. */
 export function itemKey(recipient: string, events: readonly FbEvent[]): string {
-  return `prfb:${recipient}:${events.map((e) => `${e.pr.url.toLowerCase()}:${e.key}`).sort().join("|")}`;
+  return `${FEEDBACK_KEY}${recipient}:${events.map((e) => `${e.pr.url.toLowerCase()}:${e.key}`).sort().join("|")}`;
 }
 
 export function mergeEvents(lists: readonly (readonly FbEvent[])[]): FbEvent[] {

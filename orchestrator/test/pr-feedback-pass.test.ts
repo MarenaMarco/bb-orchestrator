@@ -447,6 +447,16 @@ for (const batchInbox of [true, false])
     assert.equal(told(), 1);
   });
 
+test("turned off: mail imported from a source that has the same name stays", () => {
+  const s = setup();
+  const mail = s.e.importMail({ source: FEEDBACK_SOURCE, id: "m-1", originalId: null, to: "cos", sender: "someone", task: "", severity: "ACTION", summary: "An outside message", body: "", refs: [], re: null, createdAt: T0, dueAt: null, needsReply: true });
+  const row = () => ({ ...(s.db.prepare(`SELECT state, send_key FROM items WHERE id = ?`).get(mail.id) as { state: string; send_key: string | null }) });
+  const before = row();
+  assert.equal(before.state, "pending");
+  s.e.prFeedbackClear();
+  assert.deepEqual(row(), before);
+});
+
 test("an archived lead or project gets no reads and no mail", async () => {
   const s = setup();
   s.e.watchAdd(s.cos, { to: "lead:alpha", pr: URL7, when: "merged", note: "merge it" });
