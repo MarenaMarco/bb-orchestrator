@@ -13,24 +13,29 @@ export function useProgressProjects(enabled = true) {
   const projects = useDetailQuery({ contract: rpcContract, method: "projects", input: null, enabled });
   const plans = useDetailQuery({ contract: rpcContract, method: "plans", input: null, enabled });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshPlans = useRef(false);
   const [tick, setTick] = useState(0);
   useChangeNotice((n) => {
-    if (!enabled || timer.current !== null || (!touches(n, "projects") && !touches(n, "plans"))) return;
+    if (!enabled) return;
+    refreshPlans.current ||= touches(n, "plans");
+    if (timer.current !== null || (!refreshPlans.current && !touches(n, "projects"))) return;
     timer.current = setTimeout(() => {
       timer.current = null;
       void projects.refetch();
-      void plans.refetch();
-    }, 1200);
+      if (refreshPlans.current) void plans.refetch();
+      refreshPlans.current = false;
+    }, 450);
   }, { refreshOnShow: true });
   useEffect(() => () => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
+    refreshPlans.current = false;
   }, [enabled]);
   const rows = useMemo(() => withPlans(projects.data, plans.data)?.filter(p => p.lead && p.archivedAt == null) ?? [], [projects.data, plans.data]);
   useEffect(() => {
     if (!enabled || !visible) return;
     const now = Date.now();
-    const expires = rows.flatMap(p => [p.status?.updatedAt, p.status?.update?.updateAt])
+    const expires = rows.flatMap(p => [p.status?.updatedAt, p.status?.update?.updateAt, p.reportedProgress?.at, ...(p.runs ?? []).map(r => r.at)])
       .map(t => (t ?? 0) + FRESH_FOR).filter(t => t > now && t <= now + FRESH_FOR + 60_000);
     if (!expires.length) return;
     const id = setTimeout(() => setTick(x => x + 1), Math.min(...expires) - now + 1);

@@ -4,7 +4,7 @@ import { useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { projectDisplayName, useIdentity } from "./identity.ts";
 import { PANEL_PATH } from "./open-proof.ts";
 import { LeadMeter } from "./lead-meter.tsx";
-import { leadProgress } from "./lead-progress.ts";
+import { runCount } from "./lead-progress.ts";
 import { useProgressProjects } from "./progress-projects.tsx";
 
 export function LeadStrip() {
@@ -14,8 +14,12 @@ export function LeadStrip() {
   const [open, setOpen] = useState(false);
   const now = Date.now();
   if (!projects.length) return null;
-  const runs = projects.filter(p => leadProgress(p, now).kind === "run");
-  const current = runs.find(p => leadProgress(p, now).ratio !== 1) ?? runs[0];
+  const runs = projects.flatMap(project => {
+    const run = runCount(project, now);
+    return run ? [{ project, run }] : [];
+  });
+  const current = (runs.find(r => r.run.runner?.phase === "running") ??
+    runs.find(r => !r.run.runner && r.run.done < r.run.total) ?? runs[0])?.project;
   return (
     <section className="shrink-0 border-b text-xs" aria-label="Lead progress">
       <Button type="button" variant="ghost" size="xs" aria-expanded={open} data-lead-toggle="" onClick={() => setOpen(!open)}

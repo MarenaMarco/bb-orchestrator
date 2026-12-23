@@ -720,6 +720,19 @@ export const MIGRATIONS: string[] = [
      send_body TEXT,
      UNIQUE (sender, recipient, send_key)
    )`,
+  `CREATE TABLE runner_progress (
+     project TEXT NOT NULL,
+     lead TEXT NOT NULL,
+     writer TEXT NOT NULL,
+     id TEXT NOT NULL,
+     done INTEGER NOT NULL,
+     total INTEGER NOT NULL,
+     unit TEXT NOT NULL,
+     phase TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     PRIMARY KEY (project, id)
+   )`,
+  `CREATE INDEX runner_progress_at ON runner_progress(at)`,
 ];
 
 function migrateSendKeys(db: Db): void {

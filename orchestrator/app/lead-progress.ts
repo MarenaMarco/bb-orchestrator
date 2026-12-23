@@ -1,28 +1,19 @@
+import { stripMarkdown } from "../core/owner.ts";
 import type { DirectLine, Projects } from "../contract.ts";
 import { planOf } from "../core/status.ts";
+import { freshFor } from "../core/run-progress.ts";
+import { runCount } from "./run-count.ts";
+export { runCount } from "./run-count.ts";
 
 type Project = Projects[number];
-export const FRESH_FOR = 2 * 60 * 60 * 1000;
-
-// Only the status card's checkpoint is a run measurement. A score, a date,
-// the step count and the state of the lead's thread are not measurements.
-export function runCount(status: Project["status"], now: number) {
-  const update = status?.update;
-  if (!update || !Number.isFinite(update.updateAt) || update.updateAt > now + 60_000 || now - update.updateAt >= FRESH_FOR) return null;
-  const match = /^Run processed (\d{1,10})\/(\d{1,10}) (cases|units|jobs|batches)$/i.exec(update.at.trim());
-  if (!match) return null;
-  const done = Number(match[1]);
-  const total = Number(match[2]);
-  if (!total || done > total) return null;
-  return { done, total, unit: match[3]!.toLowerCase(), percent: Math.floor(100 * done / total) };
-}
+export const FRESH_FOR = freshFor;
 
 export function leadProgress(p: Project, now: number) {
   const quiet = p.archivedAt != null || p.heldAt != null || !p.lead;
-  const run = !quiet && !p.summary?.statusOutOfDate && runCount(p.status, now);
+  const run = runCount(p, now);
   if (run) return {
-    kind: "run", value: run.percent + "%", ratio: run.done / run.total,
-    title: "Run · " + run.done + " / " + run.total + " " + run.unit,
+    kind: run.runner?.phase === "failed" || run.runner?.phase === "cancelled" ? "interrupted" : "run", value: run.percent, ratio: run.done / run.total,
+    title: run.label + " · " + run.counts,
   } as const;
   const plan = p.status && (p.plan ?? planOf(p.status, () => null));
   const waiting = p.summary?.motion === "waiting" || !!p.summary?.needsYou?.count || !!p.summary?.blockers?.length;
@@ -33,7 +24,7 @@ export function leadProgress(p: Project, now: number) {
     const label = quiet ? state : waiting ? "Waiting" : old ? "Last plan" : "Plan";
     return {
       kind: old ? "last" : waiting ? "waiting" : "plan", value, ratio: plan.done / plan.total,
-      title: label + " · " + value + " steps" + (plan.current ? " · " + plan.current.title : ""),
+      title: label + " · " + value + " steps" + (plan.current ? " · " + stripMarkdown(plan.current.title) : ""),
     } as const;
   }
   return { kind: waiting && !quiet ? "waiting" : "unknown", value: state, ratio: null, title: state + " · No count reported" } as const;
