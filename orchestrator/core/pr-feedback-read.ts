@@ -1,13 +1,9 @@
-// Read-only PR feedback parsing. Readiness ties the check reads and conversation evidence to the PR head
-// and combines branch rulesets with classic branch protection.
 import { isBot, PR_URL_RE } from "./open-prs.ts";
 
-/** GitHub's review states that carry a verdict; COMMENTED and PENDING never change one. */
 export const VERDICT_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
 
 export type HeadCheckState = "pass" | "fail" | "pending" | "missing" | "unknown";
 
-/** One check on one head, as GitHub reported it. A `missing` context is required and reported nothing. */
 export interface FbCheck {
   name: string;
   required: boolean;
@@ -22,67 +18,48 @@ export interface FbInline {
   url: string | null;
 }
 
-/** One review, by anybody: a person, a watched bot (a code-review bot login) or another bot. */
 export interface FbReview {
   id: string;
   login: string;
-  /** A watched bot login: the code-review bot whose verdicts are forwarded. */
   watched: boolean;
-  /** Any bot: a watched login, a login ending in [bot], or a GitHub Bot account. Never counts as a person. */
   bot: boolean;
-  /** Upper case: APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING. */
   state: string;
-  /** Epoch ms of submission; 0 when GitHub gave none. */
+  /** Epoch ms; 0 when GitHub gave none. */
   at: number;
-  /** The commit the review was made on (as GitHub gave it), or null when it gave none. */
   commit: string | null;
   url: string;
   body: string;
-  /** This review's inline comments, in GitHub's order; null when they could not be read (never "none"). */
+  /** Null when they could not be read, never "none". */
   inline: FbInline[] | null;
 }
 
-/** The checks of one head, with the required contexts GitHub declares for the base branch. */
 export interface FbChecks {
-  /** The head the evidence was read for; null when it was not read for this head (never used as evidence then). */
   head: string | null;
-  /** The check list and the required declarations were both read whole. */
   complete: boolean;
-  /** The contexts GitHub declares required for this base branch. */
   required: string[];
-  /** Declared required contexts that reported nothing on this head. */
   missing: string[];
   list: FbCheck[];
 }
 
-/** One pull request's facts, as one read of GitHub gives them. */
 export interface FbRead {
   url: string;
   number: number | null;
   title: string;
-  /** owner/repo. */
   repo: string;
-  /** Upper case: OPEN, CLOSED, MERGED. */
   state: string;
   draft: boolean;
-  /** The current head, as GitHub returned it; null when it gave none. */
   head: string | null;
   base: string;
   author: string | null;
-  /** The merge state REST reports: clean, dirty, unstable, blocked, behind, draft, has_hooks, unknown. */
   mergeState: string;
-  /** Whether the pull request can be merged: MERGEABLE, CONFLICTING, UNKNOWN. */
   mergeable: string;
-  /** When the newest commit was made (epoch ms), or null when GitHub did not say. */
   headCommittedAt: number | null;
-  /** How many approvals the base branch's rules ask for (null: no rule, or not read). */
+  /** Null when not known. */
   requiredApprovals: number | null;
-  /** Oldest to newest, as GitHub lists them. */
   reviews: FbReview[];
   checks: FbChecks | null;
   reviewDecision: string | null;
   threads: { open: number; links: string[] } | null;
-  /** Parts of the read whose evidence was unavailable. */
   incomplete: string[];
 }
 
@@ -93,7 +70,6 @@ const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ?
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const arrOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-/** owner/repo/number of a pull request URL, or null when it is not one. */
 export function prRefOf(url: string): { owner: string; repo: string; number: number } | null {
   if (!PR_URL_RE.test(url)) return null;
   const parts = new URL(url).pathname.split("/").filter(Boolean);
@@ -101,7 +77,6 @@ export function prRefOf(url: string): { owner: string; repo: string; number: num
   return parts.length === 4 && Number.isInteger(number) && number > 0 && parts[0] && parts[1] ? { owner: parts[0], repo: parts[1], number } : null;
 }
 
-/** A check run's state, from its status and conclusion (completed with success, neutral or skipped passes). */
 const checkRunState = (status: string, conclusion: string | null): HeadCheckState => {
   if (status !== "completed") return status === "" ? "unknown" : "pending";
   if (conclusion === "success" || conclusion === "neutral" || conclusion === "skipped") return "pass";
@@ -110,7 +85,6 @@ const checkRunState = (status: string, conclusion: string | null): HeadCheckStat
   return "unknown";
 };
 
-/** A commit status context's state (success passes; failure and error fail; pending and expected wait). */
 const statusContextState = (state: string): HeadCheckState => {
   if (state === "success") return "pass";
   if (state === "failure" || state === "error") return "fail";
@@ -121,7 +95,6 @@ const statusContextState = (state: string): HeadCheckState => {
 const rank: HeadCheckState[] = ["fail", "pending", "unknown", "missing", "pass"];
 const worse = (a: HeadCheckState, b: HeadCheckState): HeadCheckState => (rank.indexOf(a) <= rank.indexOf(b) ? a : b);
 
-/** `GET /repos/{owner}/{repo}/pulls/{number}`: the head, the branches, the state and GitHub's own merge state. */
 export function parseFeedbackPr(data: unknown): { url: string; number: number | null; title: string; repo: string; state: string; draft: boolean; head: string | null; base: string; author: string | null; mergeState: string; mergeable: string; headCommittedAt: number | null } | null {
   if (!isRecord(data)) return null;
   const url = text(data.html_url);
@@ -145,7 +118,6 @@ export function parseFeedbackPr(data: unknown): { url: string; number: number | 
   };
 }
 
-/** `GET /repos/{owner}/{repo}/pulls/{number}/reviews`: every review, its verdict, its commit and its text. */
 export function parseFeedbackReviews(data: unknown, bots: readonly string[]): { reviews: FbReview[]; complete: boolean } {
   if (!Array.isArray(data)) return { reviews: [], complete: false };
   const reviews: FbReview[] = [];
@@ -172,14 +144,13 @@ export function parseFeedbackReviews(data: unknown, bots: readonly string[]): { 
   return { reviews, complete: true };
 }
 
-/** `GET /repos/{owner}/{repo}/pulls/{number}/comments`: every inline comment, with the review it belongs to. */
 export function parseFeedbackComments(data: unknown): { byReview: Map<string, FbInline[]>; complete: boolean } {
   const byReview = new Map<string, FbInline[]>();
   if (!Array.isArray(data)) return { byReview, complete: false };
   for (const c of data) {
     if (!isRecord(c) || typeof c.path !== "string" || c.path === "") continue;
     const review = num(c.pull_request_review_id);
-    if (review === null) continue; // a stand-alone comment is not part of a review
+    if (review === null) continue;
     const line = num(c.line) ?? num(c.original_line);
     const list = byReview.get(String(review)) ?? [];
     list.push({ path: c.path, line, body: typeof c.body === "string" ? c.body : "", url: text(c.html_url) });
@@ -188,7 +159,6 @@ export function parseFeedbackComments(data: unknown): { byReview: Map<string, Fb
   return { byReview, complete: true };
 }
 
-/** The declared required contexts of the base branch, from `GET /repos/{owner}/{repo}/rules/branches/{branch}`. */
 export function requiredContextsOf(rules: unknown): { required: string[]; complete: boolean } {
   if (!Array.isArray(rules)) return { required: [], complete: false };
   const out = new Set<string>();
@@ -202,10 +172,6 @@ export function requiredContextsOf(rules: unknown): { required: string[]; comple
   return { required: [...out], complete: true };
 }
 
-/**
- * Check runs from `gh api --paginate --slurp`: one page, or the array of pages GitHub answered. A page that is not the
- * check-runs object invalidates the list (no total can be trusted then).
- */
 export function mergeCheckRunPages(value: unknown): { total_count: number | null; check_runs: unknown[] } | null {
   const pages = Array.isArray(value) ? value : [value];
   if (pages.length === 0) return null;
@@ -219,10 +185,6 @@ export function mergeCheckRunPages(value: unknown): { total_count: number | null
   return { total_count: total, check_runs: runs };
 }
 
-/**
- * The checks of one head, from `GET .../commits/{sha}/check-runs` (every page) and `GET .../commits/{sha}/status`.
- * `sha` is the head the reads were made for: evidence for any other commit is refused rather than used.
- */
 export function parseFeedbackChecks(sha: string, checkRuns: unknown, statuses: unknown, required: { required: string[]; complete: boolean }): FbChecks {
   const merged = mergeCheckRunPages(checkRuns);
   const runs = merged?.check_runs ?? null;
@@ -260,7 +222,7 @@ export function parseFeedbackChecks(sha: string, checkRuns: unknown, statuses: u
   return { head: sha, complete, required: required.required, missing, list: checks };
 }
 
-/** The pages returned by gh --paginate --slurp. A failed page invalidates the whole list. */
+/** A failed page invalidates the whole list. */
 export function flattenPages(value: unknown): unknown[] | null {
   if (!Array.isArray(value) || value.length === 0 || !value.every(Array.isArray)) return null;
   return value.flat();
@@ -331,13 +293,8 @@ export function assembleFeedback(o: {
   };
 }
 
-/**
- * A pull request that is already closed or merged: its state alone, with no reviews, checks or thread reads behind it.
- * The pass forgets it; reading its details would spend GitHub calls on something nothing tracks any more.
- */
 export function closedReading(pr: NonNullable<ReturnType<typeof parseFeedbackPr>>): FbRead {
   return { ...pr, headCommittedAt: null, requiredApprovals: null, reviewDecision: null, threads: null, reviews: [], checks: null, incomplete: ["closed"] };
 }
 
-/** True when a gh failure says GitHub's limit is reached (primary, secondary or abuse detection). */
 export const isRateLimitText = (s: string | undefined): boolean => /rate limit|secondary rate|abuse detection/i.test(s ?? "");

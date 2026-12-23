@@ -1,8 +1,3 @@
-// The opt-in PR feedback's rules (core/pr-feedback.ts): a standing change request is reported once with the whole
-// review and its inline comments (including one that was already there when tracking started), a red required check or
-// a merge conflict once on entering the state, and a stuck pull request after the threshold and then every repeat
-// window. Approvals and readiness are not reported here: the existing PR notices already carry them. Pure rules only:
-// no gh, no database, no mailbox.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -64,7 +59,6 @@ const read = (p: Partial<FbRead> = {}): FbRead => ({
   ...p,
 });
 
-/** One read's events and the record they leave, at `at`. */
 const step = (prev: FbRecord | null, r: FbRead, at = T0, rules = {}) => feedbackEvents(prev, r, at, rules);
 const message = (r: FbRead, events: ReturnType<typeof step>["events"], at = T0) => feedbackMessage([{ read: r, events }], at);
 
@@ -82,7 +76,6 @@ test("the first read reports the blockers already standing, once: a change reque
   assert.match(text, /#7 "Add the thing" "o\/r"/, "the title is quoted");
   assert.match(text, /merge conflicts with "main"/, "the base branch is quoted");
   assert.match(text, /"Test" <https:\/\/ci\.example\/Test>/, "the check name is quoted and its page linked");
-  // the same state read again is not news
   assert.deepEqual(step(first.record, blocked, T0 + 60_000).events, []);
 });
 

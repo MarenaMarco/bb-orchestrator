@@ -1,18 +1,3 @@
-// The opt-in PR feedback on a disposable install: the plugin's real server entry, its real background services, its real
-// engine and database, the real host handlers, and a `gh` that answers from fixture files — all in a temp folder, so
-// nothing here touches a live bb, its settings or its GitHub login.
-//
-// What it proves, end to end:
-//   - with the setting off the feedback service makes no feedback read at all (the fake gh's own log has no feedback
-//     command), keeps no facts and enqueues nothing — the waits' existing reads still happen, unchanged;
-//   - with it on, the first pull of a tracked PR records it, and a review or a red required check that arrives afterwards
-//     is reported once, in full, to the thread that holds it, as external mail;
-//   - a second pull, and a restart of the whole plugin over the same database, add nothing: the inbox item's key is the
-//     event's identity;
-//   - a long report is readable in the inbox's own parts, each framed by the untrusted header and closing delimiter;
-//   - a closed pull request's details are never read, check runs are read from every page, and a base branch's rules are
-//     read once per pass;
-//   - GitHub refusing a read for its rate limit pauses the reads and leaves every fact as it was.
 import assert from "node:assert/strict";
 import { test, afterEach } from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -35,7 +20,6 @@ afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
 
-/** A throwaway install: a data folder, one project folder, a fake `gh` on PATH and the fixtures it answers with. */
 function install() {
   const root = mkdtempSync(join(tmpdir(), "orch-prfb-"));
   roots.push(root);
@@ -72,10 +56,6 @@ process.stdout.write("[]");
   chmodSync(join(bin, "gh"), 0o755);
   const dbFile = join(root, "data.db");
 
-  /**
-   * The seed: a CoS, a lead for alpha, one live thread that holds URL7 (the recorded claim), and an open PR wait.
-   * `extra` adds more tracked pull requests for a test that needs them.
-   */
   const seed = (extra?: (e: Engine, cos: ReturnType<Engine["register"]>, worker: ReturnType<Engine["register"]>) => void) => {
     const db = new DatabaseSync(dbFile);
     const e = new Engine(db as never, { now: Date.now, deliver: async () => ({ delivery: "sent" }) as DeliverResult, mirror: () => {}, changed: () => {}, log: () => {} });
@@ -88,7 +68,6 @@ process.stdout.write("[]");
     db.close();
   };
 
-  /** One plugin load over that database: services started on demand, tools captured, gh answered from fixtures. */
   async function load(opts: { feedback: boolean; settings?: Record<string, unknown>; read?: (signal: AbortSignal) => Promise<unknown> }) {
     const listeners: ((patch: Record<string, unknown>) => void)[] = [];
     const tools = new Map<string, { execute: (p: unknown, c: { threadId: string }) => Promise<{ content: { text: string }[]; isError?: boolean }> }>();
@@ -137,7 +116,6 @@ process.stdout.write("[]");
     return { tools, services, logs, db, change: (patch: Record<string, unknown>) => listeners.forEach((f) => f(patch)) };
   }
 
-  /** Start one background service until `want` is true (or the deadline), then stop it. */
   async function run(h: Awaited<ReturnType<typeof load>>, name: string, want: (() => boolean) | undefined, ms = 15_000): Promise<void> {
     const svc = h.services.get(name);
     assert.ok(svc, `the ${name} service is registered`);
@@ -150,9 +128,7 @@ process.stdout.write("[]");
     await started.catch(() => {});
   }
 
-  /** Run the clock until its first PR poll is done (the waits' own reads), then stop it. */
   const poll = (h: Awaited<ReturnType<typeof load>>, want: () => boolean) => run(h, "clock", want);
-  /** Run one feedback pass (the service's pass starts at once) until `want`, or just long enough to prove nothing ran. */
   const feedback = (h: Awaited<ReturnType<typeof load>>, want?: () => boolean, ms?: number) => run(h, "pr-feedback", want, ms);
 
   const setFixtures = (f: unknown) => writeFileSync(ghFixtures, JSON.stringify(f));
@@ -160,7 +136,6 @@ process.stdout.write("[]");
   return { root, dbFile, seed, load, poll, feedback, setFixtures, ghCalls, env: { PATH: `${bin}:${process.env.PATH}`, GH_LOG: ghLog, GH_FIXTURES: ghFixtures } };
 }
 
-/** The fixture a `gh pr view` answers with, for the wait's own read. */
 const waitFixture = (p: { state?: string; review?: string; checks?: string } = {}) => ({
   [URL7]: {
     url: URL7,
@@ -211,7 +186,6 @@ const apiFixture = (p: { review?: string; conclusion?: string; inline?: boolean;
 };
 const readCalls = (calls: string[][]) => calls.filter((c) => c[0] === "api" && c.at(-1) === restPr(7)).length;
 
-/** The feedback items the thread was sent. */
 const reports = (db: DatabaseSync) => db.prepare(`SELECT id, body, ref, send_key, recipient FROM items WHERE send_key LIKE 'prfb:%' ORDER BY created_at, rowid`).all() as { id: string; body: string; ref: string; send_key: string; recipient: string }[];
 
 test("off: the feedback service makes no read, keeps no facts and reports nothing", async () => {
@@ -244,14 +218,12 @@ test("on: a change request and a red required check are reported once, in full, 
   process.env.PATH = i.env.PATH;
   const longText = `${"Please make the retry bounded. ".repeat(200)}END`;
   try {
-    // the baseline pass: nothing is reported, the PR is simply recorded
     i.setFixtures({ wait: waitFixture(), api: apiFixture() });
     const first = await i.load({ feedback: true });
     await i.feedback(first, () => (first.db.prepare(`SELECT COUNT(*) AS n FROM pr_feedback`).get() as { n: number }).n === 1);
     assert.equal(reports(first.db).length, 0, "the first read only records what is already there");
     assert.ok(readCalls(i.ghCalls()) > 0, "and it did read GitHub, once");
 
-    // the review lands, and with it a failing required check
     i.setFixtures({ wait: waitFixture({ checks: "failing" }), api: apiFixture({ conclusion: "failure", review: longText }) });
     const second = await i.load({ feedback: true });
     await i.feedback(second, () => reports(second.db).length > 0);
@@ -270,7 +242,6 @@ test("on: a change request and a red required check are reported once, in full, 
     assert.match(body, /required checks are failing: "Test" <https:\/\/ci\.example\/Test>/, "the red check is named with its page");
     assert.ok(body.includes("END"), "the whole review body is in the item, not a preview of it");
 
-    // a long report is read through the inbox's own parts, each framed as untrusted mail
     const inbox = second.tools.get("orch_inbox");
     assert.ok(inbox, "orch_inbox is registered");
     const part1 = await inbox.execute({ id: sent[0]!.id, part: 1 }, { threadId: "T-w1" });
@@ -280,13 +251,11 @@ test("on: a change request and a red required check are reported once, in full, 
     const part2 = await inbox.execute({ id: sent[0]!.id, part: 2 }, { threadId: "T-w1" });
     assert.ok(part2.content[0]!.text.includes(UNTRUSTED_LABEL) && part2.content[0]!.text.includes(UNTRUSTED_CLOSE), "every part is framed");
 
-    // the same reading again: nothing new
     const before = reports(second.db).length;
     const lastUpdate = (second.db.prepare(`SELECT updated_at FROM pr_feedback`).get() as { updated_at: number }).updated_at;
     await i.feedback(second, () => (second.db.prepare(`SELECT updated_at FROM pr_feedback`).get() as { updated_at: number }).updated_at > lastUpdate);
     assert.equal(reports(second.db).length, before, "a repeated pull reports nothing");
 
-    // a restart over the same database: the event's identity survives it
     first.db.close();
     second.db.close();
     const restarted = await i.load({ feedback: true });
@@ -302,7 +271,6 @@ test("on: a change request and a red required check are reported once, in full, 
 test("on: a closed PR's details are never read, check runs are read from every page, and the branch rules once a pass", async () => {
   const i = install();
   i.seed((e, cos, worker) => {
-    // a second open PR and a closed one, both tracked in the same project and repository
     e.watchAdd(cos, { to: "lead:alpha", pr: URL9, when: "merged", note: "merge it too" });
     e.prSeen(worker, "env-2", { outcome: "available", pullRequest: { url: URL9, number: 9, state: "open", attention: "blocked", checks: { state: "passing" }, review: { state: "approved" } } });
     e.watchAdd(cos, { to: "lead:alpha", pr: URL8, when: "merged", note: "and this one" });

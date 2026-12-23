@@ -7014,10 +7014,7 @@ export class Engine {
     return this.prFeedbackApply([{ url, record }], notice === null ? [] : [notice])[0] ?? null;
   }
 
-  /**
-   * The setting is off: the kept facts go, and so does every report not yet read. The keys go too, so turning it on
-   * again tells what still stands. A report bb already queued for a thread can't be taken back, so its row stays true.
-   */
+  /** Leaves a report bb already queued: it can't be taken back. Freed keys let a later start tell what still stands. */
   prFeedbackClear(): number {
     const sender = `external:${FEEDBACK_SOURCE}`;
     const [facts, reports] = tx(this.db, () => {

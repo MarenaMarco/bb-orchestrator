@@ -1,7 +1,3 @@
-// The opt-in PR feedback in the engine: which pull requests it covers, which live thread owns each (and the fallback to
-// the lead after the claim hour), one digest per recipient however many ways the orchestrator knows a pull request, and
-// a restart that neither loses nor repeats one. The rules themselves are in pr-feedback.test.ts; this is the wiring:
-// ownership and claims, the durable inbox as the event's identity, the pass's bounds, and the off/stop switches.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -44,7 +40,6 @@ function setup() {
   return { e, db, cos, alpha, beta, worker, delivered, notices, advance: (ms: number) => (clock += ms), setStatus: (threadId: string, status: string) => db.prepare(`UPDATE agents SET status = ? WHERE thread_id = ?`).run(status, threadId) };
 }
 
-/** A pull request as the feedback read gives it: one change request on this head. */
 const reading = (p: Partial<FbRead> = {}): FbRead => ({
   url: URL7,
   number: 7,
@@ -69,7 +64,6 @@ const reading = (p: Partial<FbRead> = {}): FbRead => ({
 
 const io = (read: (url: string) => FbRead) => ({ read: async (url: string) => ({ outcome: "available" as const, read: read(url) }) });
 
-/** A board row that makes a live thread the pull request's holder (the recorded claim). */
 const hold = (e: Engine, worker: ReturnType<typeof setup>["worker"], url = URL7, env = "env-1") =>
   e.prSeen(worker, env, { outcome: "available", pullRequest: { url, number: Number(url.split("/").pop()), state: "open", attention: "blocked", checks: { state: "passing" }, review: { state: "changes_requested" } } });
 
@@ -150,7 +144,6 @@ test("a change request goes to the thread that holds the pull request, as extern
   assert.equal(it[0]!.needs_ack, 0, "information, not work to ack");
   assert.ok(it[0]!.body.startsWith(`[${UNTRUSTED_LABEL}]`), "the digest is labelled as untrusted external mail");
   assert.ok(it[0]!.body.endsWith(`[${UNTRUSTED_CLOSE}]`), "and closed with the delimiter");
-  // the same reading again (a second pull, or a poll that raced): nothing new
   const third = await prFeedbackPass(s.e, io(() => reading()), { now, log: () => {} });
   assert.equal(third.reported, 0);
   assert.equal(s.notices("thread:alpha:1").length, 1);

@@ -1,25 +1,12 @@
-// One shared pause for the PR feedback pass's GitHub reads (core/pr-feedback.ts, opt-in). GitHub answers a rate-limited
-// call with a failure; nothing is read again until the pause ends, and every fact the pass already knew stays as it
-// was (no reading, no event, no forgetting), so lifting the pause resumes where it stopped.
-//
-// The pause is bounded on evidence, not guessed: fifteen minutes when GitHub first refuses, then a doubling for a
-// refusal that follows closely (GitHub is still refusing), never longer than GitHub's own hourly window, and cleared by
-// a read that answers. Memory only: a reload starts without a pause and finds the limit again with one call.
-
-/** The first pause, when GitHub refuses a read. */
 export const PAUSE_FIRST_MS = 15 * 60_000;
-/** No pause is believed longer than GitHub's hourly limit window. */
+/** GitHub's own limit window is an hour. */
 export const PAUSE_MAX_MS = 60 * 60_000;
 
 export interface GhPause {
-  /** When the pause ends (epoch ms), or null when not paused. A pause whose time has come ends here, once. */
   until(): number | null;
   active(): boolean;
-  /** GitHub refused a read for its rate limit: start the pause (or keep the one running). Returns when it now ends. */
   trip(message?: string): number;
-  /** A read was answered: no pause is needed, and the next refusal starts short again. */
   ok(): void;
-  /** The current pause in words ("15 min"), for the log line; null when not paused. */
   words(): string | null;
 }
 
@@ -27,7 +14,6 @@ export function createGhPause(opts: { now: () => number; log?: (m: string) => vo
   const now = opts.now;
   let pausedUntil: number | null = null;
   let length = 0;
-  /** How many refusals in a row: the next pause doubles while GitHub keeps refusing. */
   let refusals = 0;
 
   const until = (): number | null => {
@@ -44,7 +30,7 @@ export function createGhPause(opts: { now: () => number; log?: (m: string) => vo
     active: () => until() !== null,
     trip: (message) => {
       const t = now();
-      if (pausedUntil !== null) return pausedUntil; // already paused: one pause, not an extension per caller
+      if (pausedUntil !== null) return pausedUntil; // one pause, not an extension per caller
       refusals = Math.min(4, refusals + 1);
       const retryAfter = Number(/retry-after:\s*(\d+)/i.exec(message ?? "")?.[1]) * 1000;
       const resetIn = Number(/x-ratelimit-reset:\s*(\d+)/i.exec(message ?? "")?.[1]) * 1000 - t;
