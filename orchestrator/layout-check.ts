@@ -10,6 +10,7 @@ import { delimiter, dirname, join } from "node:path";
 import { createElement as h, useRef, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser } from "playwright-core";
+import { checkFoldedTimeline } from "./test/folded-rows-layout.ts";
 import { cleanTsx, importTsx, stubModule, stubSdkApp } from "./test/tsx-render.ts";
 import * as sdkApp from "./test/sdk-app-stub.ts";
 import { ownerQueue } from "./app/owner-queue.ts";
@@ -663,6 +664,7 @@ async function main() {
   const browser = await chromium.launch();
   const findings: Finding[] = [];
   try {
+    await checkFoldedTimeline(browser);
     for (const s of (await surfaces()).filter((s) => !process.env.LAYOUT_SURFACE || s.name === process.env.LAYOUT_SURFACE)) {
       const sizes: (Viewport | undefined)[] = s.phone ? [undefined, ...TOUCH_VIEWPORTS] : [undefined];
       for (const touchViewport of sizes) for (const at of touchViewport ? [touchViewport.width] : s.at) {

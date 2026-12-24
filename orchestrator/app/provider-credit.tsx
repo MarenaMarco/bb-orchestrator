@@ -1,6 +1,7 @@
+import { clampFoldedEnd, foldRows, restoreRow } from "./folded-rows.ts";
 import { useSdk } from "@get-bb/plugin-sdk/app";
 import { savedPool, balances } from "./usage-windows.ts";
-import { useEffect, useState, useRef, type RefObject } from "react";
+import { useEffect, useState, useRef, useId, type RefObject } from "react";
 import { ChartNoAxesColumn, ChevronDown, ChevronUp, CircleAlert, X } from "lucide-react";
 import { Button } from "./ui/button.tsx";
 import { VisualButton } from "./ui/visual-button.tsx";
@@ -185,20 +186,21 @@ export function UsageShortcut({ rail = false, inline = false }: { rail?: boolean
   );
 }
 
-// Host timeline is virtualized. Fold only exact, rendered Account Pooler failures and their adjacent
-// rate-limit labels. No mutation of BB rows, no replacement transcript and no suppression of other 429s.
+// Only exact Account Pooler failures and their adjacent labels are folded. The original
+// messages stay in BB and Show errors restores the native timeline.
 export function PoolErrors({ root }: { root: RefObject<HTMLDivElement | null> }) {
   const [show, setShow] = useState(false);
   const [count, setCount] = useState(0);
+  const scope = useId();
+  const style = useRef<HTMLStyleElement>(null);
   useEffect(() => {
     const container = root.current;
-    if (!container) return;
-
-    const touched = new Set<HTMLElement>();
-    const clear = () => {
-      for (const row of touched) row.removeAttribute("data-pool-fold");
-      touched.clear();
-    };
+    const sheet = style.current;
+    if (!container || !sheet) return;
+    if (!show) container.dataset.poolScope = scope;
+    let frame = 0;
+    let touched = new Set<HTMLElement>();
+    const links = new Map<string, string>();
     const inspect = () => {
       const list = Array.from(container.querySelectorAll<HTMLElement>("[data-timeline-row-id]"));
       const mask = new Set<HTMLElement>();
@@ -217,17 +219,16 @@ export function PoolErrors({ root }: { root: RefObject<HTMLDivElement | null> })
           if (text !== rest && (!rest || poolError(rest))) mask.add(neighbour);
         }
       }
-      for (const old of touched)
-        if (!mask.has(old) || show) {
-          old.removeAttribute("data-pool-fold");
-          touched.delete(old);
-        }
-      if (!show)
-        for (const row of mask)
-          if (!touched.has(row)) {
-            row.setAttribute("data-pool-fold", "");
-            touched.add(row);
-          }
+      const next = show ? new Set<HTMLElement>() : foldRows(list, mask, links, sheet, CSS.escape(scope));
+      if (!frame && next.size > mask.size) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const row = touched.values().next().value;
+          if (row) clampFoldedEnd(row);
+        });
+      }
+      for (const old of touched) if (!next.has(old)) restoreRow(old);
+      touched = next;
       setCount(failures);
     };
     const monitor = new MutationObserver(inspect);
@@ -235,18 +236,15 @@ export function PoolErrors({ root }: { root: RefObject<HTMLDivElement | null> })
     inspect();
     return () => {
       monitor.disconnect();
-
-      clear();
+      cancelAnimationFrame(frame);
+      delete container.dataset.poolScope;
+      sheet.textContent = "";
+      for (const row of touched) restoreRow(row);
     };
-  }, [root, show]);
+  }, [root, show, scope]);
   return (
     <>
-      {/* A measurable row prevents the native virtualizer from repeatedly remounting a zero-height failure. */}
-      <style>
-        {
-          "[data-visual-chat] [data-timeline-row-id][data-pool-fold]{height:1px!important;min-height:0!important;overflow:hidden!important;visibility:hidden!important;margin:0!important;padding:0!important}"
-        }
-      </style>
+      <style ref={style} />
       {count > 0 && (
         <div data-pool-notice={count} className="flex shrink-0 flex-wrap items-center gap-x-2 border-b bg-muted/30 px-3 py-1 text-xs">
           <CircleAlert size={14} className="text-(--warning-text)" />
