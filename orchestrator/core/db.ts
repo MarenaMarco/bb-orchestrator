@@ -722,6 +722,15 @@ export const MIGRATIONS: string[] = [
    )`,
 ];
 
+/** Not in MIGRATIONS: those are recorded by position, and an unreleased version may already use the next one. */
+export function ensurePrFeedbackTable(db: Db): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS pr_feedback (
+    url TEXT PRIMARY KEY,
+    json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
+}
+
 function migrateSendKeys(db: Db): void {
   const objects = db.prepare(`SELECT sql FROM sqlite_schema WHERE tbl_name='items' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY rowid`).all() as { sql: string }[];
   const columns = `rowid, id, recipient, sender, kind, ref, body, send_key, needs_ack, state, attempts,

@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { addColumn, isOpen, tx, type Db } from "./db.ts";
 import { EngineError, type Agent, type Item } from "./model.ts";
 import type { DeliverResult } from "./engine.ts";
-import { UNTRUSTED_LABEL } from "./integration.ts";
+import { UNTRUSTED_CLOSE, UNTRUSTED_LABEL } from "./integration.ts";
 import { classifyWakeItem, ensureWakeRuleTables, loadWakeRules, lowWakeKinds, resolveWakeTier, type UrgencyTier, type WakeRulesState } from "./wake-rules.ts";
 
 export interface MailPolicy {
@@ -369,9 +369,9 @@ export class BatchInbox {
     return body.match(/[\s\S]{1,4096}/gu) ?? [""];
   }
 
-  private stub(id: string, body: string): string {
+  private stub(id: string, body: string, external: boolean): string {
     const preview = body.match(/^[\s\S]{0,320}/u)![0];
-    return `${preview}…\nRead all ${this.chunks(body).length} parts with orch_inbox(id="${id}", part=1), then read the inbox again for a cursor.`;
+    return `${preview}…${external ? `\n[${UNTRUSTED_CLOSE}]` : ""}\nRead all ${this.chunks(body).length} parts with orch_inbox(id="${id}", part=1), then read the inbox again for a cursor.`;
   }
 
   private trimUtf8(text: string, maxBytes: number): string {
@@ -443,15 +443,20 @@ export class BatchInbox {
 
   readItem(a: Agent, item: Item, body: string, rendered: string, part?: number): string {
     const id = item.id;
-    if (part === undefined) return inboxResponseBytes(rendered) <= INBOX_READ_BUDGET
-      ? rendered : `[${id}] ${item.kind} from ${item.sender}\n${this.stub(id, body)}`;
+    const external = item.sender.startsWith("external:");
+    if (part === undefined) {
+      if (inboxResponseBytes(rendered) <= INBOX_READ_BUDGET) return rendered;
+      return `[${id}] ${item.kind} from ${item.sender}\n${this.stub(id, body, external)}`;
+    }
     const chunks = this.chunks(body);
     const chunk = chunks[part - 1];
     if (chunk === undefined) throw new EngineError("invalid", `part must be between 1 and ${chunks.length}`);
-    const external = item.sender.startsWith("external:");
-    const label = external && part > 1 ? `[${UNTRUSTED_LABEL}]\n` : "";
+    // Every part of untrusted mail opens with the label (the first carries it in the body) and closes with the delimiter,
+    // so a long review can never page over from "data" into something that reads as the Orchestrator's own words.
+    const label = external && (part > 1 || !chunk.includes(UNTRUSTED_LABEL)) ? `[${UNTRUSTED_LABEL}]\n` : "";
     const quote = external && part > 1 && !chunks[part - 2]!.endsWith("\n") ? "> " : "";
-    const text = `[${id}] Part ${part} of ${chunks.length} from ${item.sender}\n${label}${quote}${chunk}`;
+    const close = external ? `\n[${UNTRUSTED_CLOSE}]` : "";
+    const text = `[${id}] Part ${part} of ${chunks.length} from ${item.sender}\n${label}${quote}${chunk}${close}`;
     this.sync();
     const row = this.db.prepare(`SELECT seq FROM inbox_entries WHERE item_id=? AND recipient=? AND acked_at IS NULL`).get(id, a.address) as { seq: number } | undefined;
     if (row) this.db.prepare(`INSERT OR IGNORE INTO inbox_read_parts VALUES(?,?,?,?)`).run(...this.partKey(a, row.seq, id, body), part);
@@ -624,7 +629,7 @@ export class BatchInbox {
           const read = this.db.prepare(`SELECT COUNT(*) AS n FROM inbox_read_parts WHERE seq=? AND thread_id=? AND body_hash=?`).get(...this.partKey(a, r.seq, r.item_id, body)) as { n: number };
           if (read.n !== this.chunks(body).length) {
             if (!count) {
-              const stub = page(0, [head + this.stub(r.item_id, body)], true);
+              const stub = page(0, [head + this.stub(r.item_id, body, r.sender.startsWith("external:"))], true);
               if (size(stub) <= cap) result = stub;
             }
             break;

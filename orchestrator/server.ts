@@ -107,6 +107,8 @@ import { createSilentThreadChecker } from "./core/silent-threads.ts";
 import { type CreatedThread, IntentRunner, type IntentResult, intentKey, threadCreateIdempotency } from "./core/keyed-spawn.ts";
 import { autoUnderLead, type BbNotify } from "./core/notify-level.ts";
 import { readThreadPrs } from "./core/pr-links.ts";
+import { FEEDBACK_PASS_BUDGET_MS, prFeedbackPass } from "./core/pr-feedback-pass.ts";
+import { createGhPause } from "./core/gh-pause.ts";
 import { AlarmState, describe as describeAlarm, sample, type Snapshot, type Thresholds } from "./core/host.ts";
 import {
   LIMIT_DEFAULT, LIMIT_MAX, LINES_DEFAULT, LINES_MAX, liveProjects, loadMemory, mapArgv, configEnvName, PROJECT_RECORD, mapOutcome, memoryConfigPath, memoryProjects, readProjectName,
@@ -241,6 +243,11 @@ export default async function plugin(bb: BbPluginApi) {
     memoryConfigEnv: { type: "string", label: "Environment variable that passes the memory config's path to the memory tools (empty: not passed)", default: "MEMORY_CONFIG" },
     memorySearch: { type: "string", label: "memory-search command (empty: the config's memory.search)", default: "" },
     prPollMinutes: { type: "number", label: "Check PRs every (minutes); 0 = never", default: 5 },
+    prFeedback: { type: "boolean",
+      label: "PR feedback for the thread or lead doing the work",
+      description: "Send one digest per pass about the pull requests the Orchestrator tracks: a standing change request with its whole review text and inline comments, a red required check, a merge conflict, and a pull request left stuck with nothing working on it. It goes to the live thread that owns the pull request, or to its project's lead when no thread claims it within about an hour. Approvals and readiness stay with the existing PR notices. Read-only GitHub access.",
+      default: false,
+    },
     retentionDays: { type: "number", label: "Delete finished mail, settled cards, closed PR waits, Board rows and Steward alarms older than (days); 0 = keep forever", description: "Only what is finished goes: open cards and mail, and anything they still point at, stay whatever their age. Agents, projects, deliverables, outputs, rules and pins are never deleted.", default: 0 },
     activityRetentionDays: { type: "number", label: "Delete activity-log entries (the project pages' history) older than (days); 0 = keep forever", default: 0 },
     linearWorkspace: { type: "string", label: "Linear workspace (the slug in linear.app/<slug>): Linear ids in the Projects tab link to their issues. Empty: they stay plain text", default: "" },
@@ -306,6 +313,8 @@ export default async function plugin(bb: BbPluginApi) {
   });
   await retireClearSetting(retired, (m) => bb.log.warn(m));
   let cfg = await settings.get();
+  /** The PR feedback pass now reading; aborted when the setting changes, so it reads and writes nothing more. */
+  let feedbackPass: AbortController | null = null;
   let lastPack: { text: string; pack: Settings["personas"] } = { text: "null", pack: null };
   const loadPack = (path: string): Settings["personas"] => {
     let pack: Settings["personas"] = null;
@@ -463,6 +472,7 @@ export default async function plugin(bb: BbPluginApi) {
     }, deliver, mirror, changed, log: (m) => bb.log.warn(m), cardUp: (d) => void pushCard(d), delivered: (d) => void pushDelivered(d), files: () => ({ dir: join(stateDir(), "deliverables"), kept: join(stateDir(), "threads") }), readPr: (url, signal) => openPrs.readWait(url, signal), releaseHostOfflineWake: (a, queuedMessageId, claim) => releaseHostOfflineWake(a, queuedMessageId, claim) },
     { ownerActionRecheckMs: Math.max(1, cfg.ownerActionRecheckHours * 3_600_000), ownerActionStaleMs: Math.max(1, cfg.ownerActionStaleHours * 3_600_000), escalateMs: cfg.escalateMinutes * 60_000, timeoutPlanRule: cfg.timeoutPlanRule?.trim() ?? "", resendMs: cfg.resendMinutes * 60_000, owner: cfg.ownerName, pokemon: cfg.pokemon, scopeDiscussion: cfg.scopeDiscussion, batchInbox: cfg.batchInbox, inboxDebounceMs: Math.min(60000, Math.max(0, cfg.inboxDebounceMs || 2000)), inboxGapMs: gapMs(cfg.inboxGapMs), inboxSteerAfterMs: steerMs(cfg.inboxSteerAfterMs), personas: loadPack(cfg.personaPack) },
   );
+  if (cfg.prFeedback !== true) engine.prFeedbackClear();
   validateTimeoutPlanRule = (id) => engine.timeoutPlanRuleProblem(id);
   const openPrs = registerOpenPrs(bb, engine, () => cfg);
   const boardSince = registerBoardSince(bb, { db, engine, login: () => cfg.githubLogin, mark, sleep });
@@ -545,7 +555,15 @@ export default async function plugin(bb: BbPluginApi) {
   settings.onChange((next) => {
     if (next.pushNeedsYou && !cfg.pushNeedsYou) void resumePush().catch(logUnlessDisposed("push: resume"));
     const notifyFlip = next.notifyOnlyOrchestrator !== cfg.notifyOnlyOrchestrator;
+    const feedbackFlip = next.prFeedback !== cfg.prFeedback;
     cfg = next;
+    if (feedbackFlip) {
+      feedbackPass?.abort();
+      if (next.prFeedback !== true) {
+        const cleared = engine.prFeedbackClear();
+        bb.log.info(`pr feedback: off; cleared ${cleared} kept pull request record(s)`);
+      }
+    }
     reviewQueue.changed();
     changed(EVERYTHING);
     const before = engine.settings;
@@ -3206,6 +3224,46 @@ export default async function plugin(bb: BbPluginApi) {
     if (Object.values(counts).some((n) => n > 0)) db.exec("VACUUM");
     return `deleted: ${pruneSummary(counts)}`;
   };
+
+  /** One GitHub rate-limit pause for the PR feedback's reads (opt-in; the waits' own reads keep their behaviour). */
+  const prFeedbackAttempts = new Map<string, number>();
+  const prFeedbackPause = createGhPause({ now: () => Date.now(), log: (m) => bb.log.warn(m) });
+
+  /**
+   * The opt-in PR feedback reads GitHub in its own service, at the PR poll's interval, so a slow or paused read never
+   * holds the five-second clock. One pass at a time, bounded by its own budget and by the stop signal; its facts and its
+   * reports are written together, and only while the setting is still on.
+   */
+  let prFeedbackRunning = false;
+  bb.background.service("pr-feedback", {
+    async start(signal) {
+      if (signal.aborted) return;
+      while (!signal.aborted) {
+        const started = Date.now();
+        if (cfg.prFeedback === true && cfg.prPollMinutes > 0 && !prFeedbackRunning) {
+          prFeedbackRunning = true;
+          const pass = (feedbackPass = new AbortController());
+          const passSignal = AbortSignal.any([signal, pass.signal]);
+          try {
+            const r = await prFeedbackPass(engine, { read: (url, passId) => openPrs.readFeedback(url, passSignal, passId) }, {
+              signal: passSignal,
+              pause: prFeedbackPause,
+              attempts: prFeedbackAttempts,
+              deadline: started + FEEDBACK_PASS_BUDGET_MS,
+              log: (m) => bb.log.info(m),
+            });
+            if (r.read > 0 || r.reported > 0 || r.failed > 0 || r.skipped > 0 || r.waiting > 0) bb.log.info(`pr feedback: ${r.note}`);
+          } catch (e) {
+            bb.log.warn(`pr feedback: ${errText(e)}`);
+          } finally {
+            prFeedbackRunning = false;
+          }
+        }
+        const every = Math.max(1, cfg.prPollMinutes > 0 ? cfg.prPollMinutes : 5) * 60_000;
+        await sleep(Math.max(1_000, every - (Date.now() - started)), signal);
+      }
+    },
+  });
 
   bb.background.service("clock", {
     async start(signal) {
