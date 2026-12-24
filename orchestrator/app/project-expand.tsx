@@ -1076,6 +1076,7 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
         ) : null}
       </section>
 
+      <ProjectBrief key={project.slug} project={project} now={now} />
       {boardLoading && workstreams.length === 0 ? (
         <section className="pe-sec" data-expand-section="workstreams">
           <WorkstreamRowsSkeleton rows={Math.max(1, Math.min(project.threads || 3, 4))} phone={phone} />
@@ -1084,7 +1085,6 @@ export const ProjectExpandBody = memo(function ProjectExpandBody({
         <WorkstreamGroupedList slug={project.slug} workstreams={workstreams} liveIds={liveWorkstreamIds} flowIds={flowWorkstreamIds} amberIds={amberWorkstreamIds} liveBarKeys={liveBarKeys} phone={phone} onInspectItem={onInspectItem} />
       )}
 
-      <ProjectBrief key={project.slug} project={project} now={now} />
       {needsFirst ? null : needsSection}
 
       <FoldSection
