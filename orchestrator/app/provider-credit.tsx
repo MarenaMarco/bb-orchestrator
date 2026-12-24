@@ -16,6 +16,7 @@ const previewReader = () => (typeof window === "undefined" ? undefined : (window
 function CreditDialog({ close }: { close: () => void }) {
   const { plugins } = useSdk();
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useRef(false);
   const [data, setData] = useState<Usage | null>();
   const [revision, reload] = useState(0);
   useEffect(() => {
@@ -55,8 +56,15 @@ function CreditDialog({ close }: { close: () => void }) {
       data-usage-sheet=""
       aria-label="Usage and credits"
       onClose={close}
+      onPointerDown={(e) => {
+        // The native resize grip is part of the dialog, just like backdrop clicks.
+        // Check where the gesture began so releasing a drag outside cannot dismiss it.
+        const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect();
+        backdrop.current = e.target === e.currentTarget && (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom);
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (backdrop.current && e.target === e.currentTarget) close();
+        backdrop.current = false;
       }}
       className="m-auto resize min-w-[260px] min-h-[160px] max-h-[86vh] w-[440px] max-w-[94vw] overflow-auto rounded-xl border bg-background p-0 text-sm text-foreground shadow-xl backdrop:bg-black/50"
     >
