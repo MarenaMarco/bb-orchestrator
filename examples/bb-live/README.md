@@ -116,7 +116,7 @@ Before submitting, the worker checks the recipient against Orchestrator, validat
 - The Swift host loads bundled HTML in WebKit. The Python worker uses the CLI and communicates over pipes. It refreshes the project list roughly every 30 seconds and the visible conversation every 10 seconds, with background reads for pending replies. A failed read can leave cached information on screen.
 - This is a text conversation view. It reads recent User and Assistant entries from BB's minimal log. Use BB for attachments, full event history, approvals and provider changes. Message filtering is best effort. Treat the window as private.
 - Run percentages come from a trusted runner checkpoint, explicit counts or percentages in the latest output, or a fresh, matching `Run processed N/M cases` checkpoint on the status card. They can be stale. Open the project summary to check the source excerpt. CI bars require one matching pull request with check counts from the optional feed. Steps and CI results stay separate from run percentages.
-- Local rules handle English and Italian updates. When Apple Foundation Models is available, it can shorten extracted fields on device. Inspect the excerpt before acting on a summary. Messages stay in their original language.
+- Local rules extract progress and next steps from English updates. When Apple Foundation Models is available, it can shorten extracted fields on device. Inspect the excerpt before acting on a summary. Messages stay in their original language.
 - The example runs with BB alone. Optional ticket, pull request and historical report panels appear only with a separately packaged, trusted local feed adapter. No personal configuration, credentials or external account adapters are bundled.
 
 ## Verify

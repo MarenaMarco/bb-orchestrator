@@ -103,8 +103,8 @@ function visualCell(heading, safe) {
   );
 }
 function scopeControl(heads, totals) {
-  if (!/^(experiment|esperimento|variant|variante)$/i.test(heads[0]) || totals.length < 2) return "";
-  const column = heads.findIndex((v) => /^(cases|casi|samples)$/i.test(v));
+  if (!/^(experiment|variant)$/i.test(heads[0]) || totals.length < 2) return "";
+  const column = heads.findIndex((v) => /^(cases|samples)$/i.test(v));
   const n = totals[0][column];
   if (!/^\d{1,6}$/.test(n) || +n < 2 || !totals.every((row) => row[column] === n)) return "";
   const half = Math.floor(+n / 2);

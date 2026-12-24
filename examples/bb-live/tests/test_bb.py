@@ -72,8 +72,8 @@ class Reading(unittest.TestCase):
                 self.assertIsNone(progress(msg))
 
     def test_completed_review_is_not_a_next_step(self):
-        self.assertNotIn("next", signals("Controllati 30 casi, poi altri 20."))
-        self.assertIn("next", signals("Poi controllerò i risultati."))
+        self.assertNotIn("next", signals("Reviewed 30 cases, then another 20."))
+        self.assertIn("next", signals("Next step: review the results."))
 
     def test_observations(self):
         self.assertEqual(

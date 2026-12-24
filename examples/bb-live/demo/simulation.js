@@ -249,7 +249,7 @@ const demo = (() => {
     if ([24, 25, 26, 27, 41, 59, 76, 86].includes(elapsed)) publish();
   }
   function answer(id, text) {
-    const n = Number(text.match(/\b(\d{1,5})\s*(?:cases|casi|samples)\b/i)?.[1]);
+    const n = Number(text.match(/\b(\d{1,5})\s*(?:cases|samples)\b/i)?.[1]);
     if (n > 0)
       return (
         "Revised plan · " +
@@ -260,11 +260,11 @@ const demo = (() => {
         table(n) +
         "\nI’ll keep both arms on the same dataset."
       );
-    if (/scope|experiment|esperiment|piano|budget|compare/i.test(text))
+    if (/scope|experiment|plan|budget|compare/i.test(text))
       return "Here are two options for Evaluation. I’d compare both on the same test set.\n" + table(400);
     if (
       /mobile|preview|qa/i.test(text) &&
-      /yes|use|proceed|go ahead|procedi|usa|vai|confermo/i.test(text) &&
+      /yes|use|proceed|go ahead/i.test(text) &&
       !/[?]/.test(text)
     ) {
       review.pending = false;

@@ -193,14 +193,14 @@ function stageMeter(text) {
   const match = (text || "")
     .replace(/\*\*/g, "")
     .match(
-      /(?:^|[\n.!?]\s*|\b(?:currently (?:at|on)|is (?:at|on)|siamo (?:al|alla)|è (?:al|alla))\s+)(step|phase|fase|passo)\s+(\d{1,2})\s*(?:of|su|di|\/)\s*(\d{1,2})(?![\d%])/i,
+      /(?:^|[\n.!?]\s*|\b(?:currently (?:at|on)|is (?:at|on))\s+)(step|phase)\s+(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})(?![\d%])/i,
     );
   if (!match) return null;
   const [, unit, a, b] = match,
     at = Number(a),
     total = Number(b);
   if (at < 1 || at > total || total > 24) return null;
-  const label = /phase|fase/i.test(unit) ? "Phase" : "Step";
+  const label = /phase/i.test(unit) ? "Phase" : "Step";
   const segments = Array.from(
     { length: total },
     (_, i) => '<i class="' + (i + 1 === at ? "current" : i + 1 < at ? "past" : "") + '"></i>',

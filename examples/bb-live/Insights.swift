@@ -46,11 +46,11 @@ enum LeadBrief {
         !value.contains("<"),
         value.range(
           of:
-            #"(?i)\b(approved|authorized|completed|resolved|unblocked|merged|autorizzat[ao]|approvat[ao]|completat[ao]|risolt[ao]|sbloccat[ao]|eseguit[ao])\b"#,
+            #"(?i)\b(approved|authorized|completed|resolved|unblocked|merged)\b"#,
           options: .regularExpression) == nil
           || text.range(
             of:
-              #"(?i)\b(approv\w+|merged|done|completed|resolved|fixed|eseguit\w+|complet\w+|risolt\w+)\b"#,
+              #"(?i)\b(approv\w+|merged|done|completed|resolved|fixed|complet\w+)\b"#,
             options: .regularExpression) != nil
       else { continue }
       let numbers = value.matches(of: /[0-9]+/).map { String($0.0) }
