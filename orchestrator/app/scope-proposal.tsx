@@ -1,4 +1,5 @@
-import {ProjectPill} from "./project-pill.tsx";
+import { selectionCost, constrainDraft } from "./studio.ts";
+import { ProjectPill } from "./project-pill.tsx";
 import { VisualButton } from "./ui/visual-button.tsx";
 import { LiveContext } from "./chat-widgets.tsx";
 import { Button } from "./ui/button.tsx";
@@ -20,10 +21,14 @@ export function ScopeEditor({ proposal: p, threadId }: { proposal: Scope; thread
   const matches = useComposers().filter((c) => c.scope.kind === "thread" && c.scope.threadId === threadId);
   const composer = matches.length === 1 ? matches[0] : null;
   const samples = Number(count);
-  const draft = scopeDraft(p, selected, samples);
-  const estimate = p.costs && samples === p.cases && draft ? p.costs.reduce((sum, c, i) => sum + (off.includes(i) ? 0 : c), 0) : null;
+  const [budget, setBudget] = useState("");
+  const base = scopeDraft(p, selected, samples);
+  const estimate = base ? selectionCost(p.costs, off, samples, p.cases) : null;
+  const draft = constrainDraft(base, budget, estimate);
+  const over = !!draft && budget.trim() !== "" && estimate !== null && estimate > Number(budget);
+  const colors = ["#60b4ff", "#64cfac", "#c59bf6", "#eab266"];
   const insert = () => {
-    if (draft && composer) {
+    if (draft && composer && !composer.isSubmitting) {
       composer.insert(draft, { at: "end", block: true });
       composer.focus();
     }
@@ -47,29 +52,83 @@ export function ScopeEditor({ proposal: p, threadId }: { proposal: Scope; thread
         </Button>
       </div>
       {p.choices.map((choice, i) => (
-        <label key={choice} className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5">
+        <label
+          key={choice}
+          className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5"
+          style={{
+            borderColor: off.includes(i) ? undefined : colors[i] + "65",
+            backgroundColor: off.includes(i) ? undefined : colors[i] + "0d",
+          }}
+        >
+          <span className="text-xs font-semibold" style={{ color: colors[i] }}>
+            {String.fromCharCode(65 + i)}
+          </span>
           <input
             type="checkbox"
+            style={{ accentColor: colors[i] }}
             checked={selected.includes(choice)}
             onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== i) : [...off, i])}
           />
-          <span className="min-w-0 flex-1 truncate" title={choice}>
+          <span className="min-w-0 flex-1 text-xs [overflow-wrap:anywhere]" title={choice}>
             {choice}
           </span>
           {p.recommended === i + 1 && <span className="rounded bg-muted px-1 text-xs">Suggested</span>}
-          <span className="text-xs tabular-nums text-muted-foreground">{selected.includes(choice) && draft ? samples + " cases" : "—"}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {selected.includes(choice) && base ? (p.costs && samples === p.cases ? "$" + p.costs[i].toFixed(2) : samples + " cases") : "—"}
+          </span>
         </label>
       ))}
-      <div className="flex h-1.5 gap-1" aria-hidden>
+      <div className="flex h-2 gap-0.5 overflow-hidden rounded" aria-hidden>
         {p.choices.map((v, i) => (
-          <span key={v} className={"flex-1 rounded-sm " + (off.includes(i) ? "bg-muted" : "bg-primary")} />
+          <span
+            key={v}
+            style={{ flex: off.includes(i) ? 0 : estimate && p.costs ? p.costs[i] / estimate : 1, background: colors[i] }}
+            className="motion-safe:transition-all"
+          />
         ))}
       </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {[25, 100, 500].map((n) => (
+          <VisualButton
+            key={n}
+            type="button"
+            className="rounded-md border px-2 py-1 aria-pressed:bg-muted"
+            aria-pressed={n === samples}
+            onClick={() => setCount(String(n))}
+          >
+            {n}
+          </VisualButton>
+        ))}
+        <input
+          aria-label="Adjust cases per option"
+          className="min-w-16 flex-1 accent-current"
+          type="range"
+          min="1"
+          max={Math.max(500, p.cases, samples > 99999 ? 0 : samples || 0)}
+          value={samples || 1}
+          onChange={(e) => setCount(e.target.value)}
+        />
+      </div>
+      <label className="flex items-center justify-between gap-2 text-xs">
+        Budget cap (USD)
+        <input
+          type="number"
+          min="0"
+          step="0.01"
+          max="9999999"
+          placeholder="Optional"
+          value={budget}
+          onChange={(e) => setBudget(e.target.value)}
+          className="w-24 rounded border bg-background px-2 py-1"
+        />
+      </label>
       {p.costs && (
-        <span className="text-xs text-muted-foreground">
-          {estimate == null ? "Re-estimate required for this sample" : "Estimated USD " + estimate.toFixed(2)}
-        </span>
+        <div className="text-xs text-muted-foreground" aria-live="polite">
+          {estimate === null ? "Re-estimate required for this sample" : "Lead estimate · $" + estimate.toFixed(2)}
+          {over && <span className="block text-(--warning-text)">Over budget · request a smaller design</span>}
+        </div>
       )}
+      {base && !draft && <span className="text-xs text-(--warning-text)">Enter a non-negative budget with up to two decimal places.</span>}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Button
           type="button"
@@ -98,14 +157,19 @@ export function ScopeEditor({ proposal: p, threadId }: { proposal: Scope; thread
             size="xs"
             data-scope-draft=""
             className="ml-auto rounded-md bg-primary px-2 py-1.5 text-primary-foreground disabled:opacity-50"
-            disabled={!draft || !!composer.text?.includes(draft)}
+            disabled={composer.isSubmitting || !draft || !!composer.text?.includes(draft)}
             onClick={insert}
           >
             {draft && composer.text?.includes(draft) ? "In draft" : "Add to draft"}
           </Button>
         ) : null}
       </div>
-      {draft && !composer ? <p className="select-text text-xs text-muted-foreground">{draft}</p> : null}
+      {draft && (
+        <details className="text-xs text-muted-foreground" open={!composer || undefined}>
+          <summary className="cursor-pointer">Preview draft · no run will start</summary>
+          <p className="mt-1 select-text text-xs leading-4 [overflow-wrap:anywhere]">{draft}</p>
+        </details>
+      )}
     </section>
   );
 }
@@ -113,8 +177,8 @@ export function ScopeEditor({ proposal: p, threadId }: { proposal: Scope; thread
 export function ProjectTag({ attributes, source }: PluginMessageDirectiveProps) {
   const ctx = useContext(LiveContext);
   const name = attributes.project;
-  const matches=ctx?.projects.filter(p=>p.slug===name || p.name===name)??[];
-  if(ctx && matches.length===1) return <ProjectPill project={matches[0]} select={()=>ctx.onProject?.(matches[0].slug)}/>;
+  const matches = ctx?.projects.filter((p) => p.slug === name || p.name === name) ?? [];
+  if (ctx && matches.length === 1) return <ProjectPill project={matches[0]} select={() => ctx.onProject?.(matches[0].slug)} />;
   return name && name.length <= 64 && !/[\n\r]/.test(name) ? (
     <span className="inline-flex max-w-full truncate rounded-full border bg-muted px-2 py-0.5 text-xs font-medium">{name}</span>
   ) : (

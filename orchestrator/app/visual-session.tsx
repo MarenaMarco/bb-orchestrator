@@ -1,3 +1,4 @@
+import { runPath } from "./studio.ts";
 import { visualGuidance } from "../core/visual-guidance.ts";
 import { fingerprint } from "./chat-state.ts";
 import { VisualButton } from "./ui/visual-button.tsx";
@@ -23,7 +24,7 @@ export function previewSession() {
   return typeof window === "undefined" ? undefined : (window as Window & { bbVisualPreview?: Preview }).bbVisualPreview;
 }
 
-export function Guide({ role, threadId }: { role: "lead" | "cos"; threadId: string }) {
+export function Guide({ role, threadId, compact }: { compact?: boolean; role: "lead" | "cos"; threadId: string }) {
   const [open, setOpen] = useState(false);
   const key = "bb:preview-guidance:" + fingerprint(threadId);
   const [enabled, setEnabled] = useState(() => {
@@ -41,12 +42,14 @@ export function Guide({ role, threadId }: { role: "lead" | "cos"; threadId: stri
       <VisualButton
         type="button"
         data-role-guide={enabled ? "on" : "off"}
+        title={name + " guidance" + (preview ? (enabled ? " · On" : " · Off") : "")}
+        aria-label={name + " guidance"}
         onClick={() => setOpen(true)}
         className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-muted"
         aria-expanded={open}
       >
         <CircleHelp size={13} />
-        {name} guidance{preview ? (enabled ? " · On" : " · Off") : ""}
+        {compact ? (preview && !enabled ? "Off" : null) : name + " guidance" + (preview ? (enabled ? " · On" : " · Off") : "")}
       </VisualButton>
       {open && (
         <dialog
@@ -101,10 +104,10 @@ export function Guide({ role, threadId }: { role: "lead" | "cos"; threadId: stri
   );
 }
 
-export function RecordedRun({ data, close }: { data: Recording; close: () => void }) {
+export function RecordedRun({ data, close, autoPlay = false }: { data: Recording; close: () => void; autoPlay?: boolean }) {
   const last = data.frames.at(-1)!;
-  const [playing, setPlaying] = useState(false);
-  const [elapsed, setElapsed] = useState(last.t);
+  const [playing, setPlaying] = useState(autoPlay);
+  const [elapsed, setElapsed] = useState(autoPlay ? 0 : last.t);
   useEffect(() => {
     if (!playing) return;
     const start = performance.now();
@@ -120,7 +123,10 @@ export function RecordedRun({ data, close }: { data: Recording; close: () => voi
   const pct = Math.floor((100 * current.n) / data.total);
   const time = (t: number) => Math.floor(t / 60000) + ":" + String(Math.floor(t / 1000) % 60).padStart(2, "0");
   return (
-    <section data-recorded-run="" className="grid min-w-0 grid-cols-1 gap-2 rounded-xl border bg-card px-3 py-2.5 text-xs text-card-foreground">
+    <section
+      data-recorded-run=""
+      className="grid min-w-0 grid-cols-1 gap-2 rounded-xl border bg-card px-3 py-2.5 text-xs text-card-foreground"
+    >
       <div className="flex min-w-0 items-center gap-2">
         <strong className="truncate">{data.name}</strong>
         <span className="rounded-md bg-muted px-1.5 py-0.5">Recorded run · {new Date(data.started).toLocaleDateString()}</span>
@@ -142,12 +148,46 @@ export function RecordedRun({ data, close }: { data: Recording; close: () => voi
         )}
         <strong className="ml-auto tabular-nums">{pct}%</strong>
       </div>
-      <div className="flex h-2 gap-0.5" role="progressbar" aria-label="Recorded progress" aria-valuenow={current.n} aria-valuemax={data.total}>
-        {data.frames
-          .filter((f, i) => f.n > (data.frames[i - 1]?.n ?? 0))
-          .map((f) => (
-            <div key={f.t} className={"flex-1 rounded-sm " + (f.n <= current.n ? "bg-(--success)" : "bg-muted")} />
-          ))}
+      <div
+        className="relative rounded-md bg-muted/35"
+        role="progressbar"
+        aria-label="Recorded progress"
+        aria-valuenow={current.n}
+        aria-valuemax={data.total}
+      >
+        <svg
+          viewBox="0 -3 100 46"
+          preserveAspectRatio="none"
+          className="h-16 w-full"
+          aria-hidden="true"
+          style={{ color: "var(--success)" }}
+        >
+          <path
+            d={runPath(data.frames, data.total)}
+            stroke="currentColor"
+            opacity=".24"
+            fill="none"
+            strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d={runPath(data.frames, data.total)}
+            stroke="currentColor"
+            fill="none"
+            strokeWidth="2"
+            vectorEffect="non-scaling-stroke"
+            style={{ clipPath: "inset(0 " + (100 - (100 * elapsed) / last.t) + "% 0 0)" }}
+          />
+          <line
+            x1={(100 * elapsed) / last.t}
+            x2={(100 * elapsed) / last.t}
+            y1={0}
+            y2={40}
+            stroke="currentColor"
+            strokeDasharray="3 3"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
       </div>
       <div className="flex min-w-0 items-center gap-2">
         <VisualButton

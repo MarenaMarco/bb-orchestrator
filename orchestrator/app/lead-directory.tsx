@@ -1,3 +1,5 @@
+import { usePins } from "./studio-pins.ts";
+import { Pin } from "lucide-react";
 import { ProjectPill, projectColor, tinted } from "./project-pill.tsx";
 import { pullLabel } from "./project-links.ts";
 import { VisualButton } from "./ui/visual-button.tsx";
@@ -24,8 +26,12 @@ export function LeadDirectory({ projects, current, onOpen }: DirectoryProps) {
   const [query, setQuery] = useState("");
   const now = useMinute();
   const { projectNames } = useIdentity();
+  const pins = usePins();
   const active = projects?.filter((p) => p.lead && p.archivedAt == null) ?? [];
-  const rows = active.filter((p) => (projectDisplayName(p, projectNames) + " " + p.slug).toLowerCase().includes(query.trim().toLowerCase()));
+  const rows = active.filter((p) =>
+    (projectDisplayName(p, projectNames) + " " + p.slug).toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  rows.sort((a, b) => Number(pins.has(b.slug)) - Number(pins.has(a.slug)));
   if (!active.length) return null;
   return (
     <section aria-label="Project leads" data-lead-directory="" className="mx-2 flex min-h-40 flex-1 flex-col gap-1 border-t pt-2">
@@ -63,7 +69,7 @@ export function LeadDirectory({ projects, current, onOpen }: DirectoryProps) {
               data-lead-row={p.slug}
               style={{ background: current === p.slug ? tinted(color, 13) : undefined }}
               data-selected={current === p.slug}
-              className="mb-0.5 flex items-center gap-0.5 rounded-md pr-1 hover:bg-muted/60 data-[selected=true]:bg-muted"
+              className="group/lead mb-0.5 flex items-center gap-0.5 rounded-md pr-1 hover:bg-muted/60 data-[selected=true]:bg-muted"
             >
               <VisualButton
                 type="button"
@@ -96,6 +102,21 @@ export function LeadDirectory({ projects, current, onOpen }: DirectoryProps) {
                   )}
                 </span>
                 <LeadMeter project={p} now={now} compact />
+              </VisualButton>
+              <VisualButton
+                type="button"
+                data-pin-lead={p.slug}
+                aria-label={(pins.has(p.slug) ? "Unpin " : "Pin ") + title}
+                aria-pressed={pins.has(p.slug)}
+                title={pins.has(p.slug) ? "Unpin project" : "Pin project to top"}
+                style={{ color: pins.has(p.slug) ? color : undefined }}
+                className={
+                  "shrink-0 rounded p-1 text-muted-foreground hover:bg-muted " +
+                  (pins.has(p.slug) ? "" : "sm:opacity-0 group-hover/lead:opacity-100 focus-visible:opacity-100")
+                }
+                onClick={() => pins.toggle(p.slug)}
+              >
+                <Pin size={12} fill={pins.has(p.slug) ? "currentColor" : "none"} />
               </VisualButton>
               <Button
                 type="button"
@@ -171,7 +192,12 @@ export function LeadThread({
           onProject={onProject}
           threadId={target.threadId}
         >
-          <ThreadChat key={target.threadId} threadId={target.threadId} variant={width >= 720 ? "full" : "compact"} className="min-h-0 flex-1" />
+          <ThreadChat
+            key={target.threadId}
+            threadId={target.threadId}
+            variant={width >= 720 ? "full" : "compact"}
+            className="min-h-0 flex-1"
+          />
         </ChatActivity>
       ) : (
         <p className="p-4 text-sm text-muted-foreground">This lead is unavailable. No message has been sent.</p>

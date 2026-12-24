@@ -11,7 +11,8 @@ type WindowBalance = { remaining: number; minutes: number; reset: number; observ
 type Usage = { at: number; accounts: { provider: string; plan: string; state: string; windows: WindowBalance[] }[] };
 type Reader = () => Promise<Usage | null>;
 const nativeUsage = '[data-testid="plugin-sidebar-footer-item-bb--provider-usage-usage"]';
-const previewReader = () => (typeof window === "undefined" ? undefined : (window as Window & { bbReadVisualUsage?: Reader }).bbReadVisualUsage);
+const previewReader = () =>
+  typeof window === "undefined" ? undefined : (window as Window & { bbReadVisualUsage?: Reader }).bbReadVisualUsage;
 
 function CreditDialog({ close }: { close: () => void }) {
   const { plugins } = useSdk();
@@ -192,14 +193,13 @@ export function PoolErrors({ root }: { root: RefObject<HTMLDivElement | null> })
   useEffect(() => {
     const container = root.current;
     if (!container) return;
-    let frame = 0;
+
     const touched = new Set<HTMLElement>();
     const clear = () => {
       for (const row of touched) row.removeAttribute("data-pool-fold");
       touched.clear();
     };
     const inspect = () => {
-      frame = 0;
       const list = Array.from(container.querySelectorAll<HTMLElement>("[data-timeline-row-id]"));
       const mask = new Set<HTMLElement>();
       let failures = 0;
@@ -208,11 +208,13 @@ export function PoolErrors({ root }: { root: RefObject<HTMLDivElement | null> })
         if (!body || !poolError(body.textContent || "")) continue;
         failures++;
         mask.add(row);
-        for (const other of [list[i - 1], list[i + 1]]) {
-          if (!other?.dataset.timelineRowId?.includes(":error:")) continue;
-          const text = other.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        // Some host versions insert another status row between the native
+        // error and its detail. Leave unrelated rate limits visible.
+        for (const neighbour of list.slice(Math.max(0, i - 2), i + 3)) {
+          if (!neighbour.dataset.timelineRowId?.includes(":error:")) continue;
+          const text = neighbour.textContent?.replace(/\s+/g, " ").trim() ?? "";
           const rest = text.replace(/^Provider rate limit reached\s*(?:error)?\s*/i, "");
-          if (rest !== text && (!rest || poolError(rest))) mask.add(other);
+          if (text !== rest && (!rest || poolError(rest))) mask.add(neighbour);
         }
       }
       for (const old of touched)
@@ -228,20 +230,23 @@ export function PoolErrors({ root }: { root: RefObject<HTMLDivElement | null> })
           }
       setCount(failures);
     };
-    const monitor = new MutationObserver(() => {
-      if (!frame) frame = requestAnimationFrame(inspect);
-    });
+    const monitor = new MutationObserver(inspect);
     monitor.observe(container, { subtree: true, childList: true, characterData: true });
     inspect();
     return () => {
       monitor.disconnect();
-      cancelAnimationFrame(frame);
+
       clear();
     };
   }, [root, show]);
   return (
     <>
-      <style>{"[data-visual-chat] [data-timeline-row-id][data-pool-fold]{display:none!important}"}</style>
+      {/* A measurable row prevents the native virtualizer from repeatedly remounting a zero-height failure. */}
+      <style>
+        {
+          "[data-visual-chat] [data-timeline-row-id][data-pool-fold]{height:1px!important;min-height:0!important;overflow:hidden!important;visibility:hidden!important;margin:0!important;padding:0!important}"
+        }
+      </style>
       {count > 0 && (
         <div data-pool-notice={count} className="flex shrink-0 flex-wrap items-center gap-x-2 border-b bg-muted/30 px-3 py-1 text-xs">
           <CircleAlert size={14} className="text-(--warning-text)" />
