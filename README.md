@@ -1,6 +1,57 @@
-# bb-orchestrator
+# BB Live
 
-Three plugins for [bb](https://getbb.app), the agent orchestration app:
+BB Live is an independent fork of [Alex Kim’s BB Orchestrator](https://github.com/alexk-17/bb-orchestrator) for [bb](https://getbb.app).
+Stay in the Chief of Staff conversation while you check a run, review a blocker or decide what a lead should try next.
+The native composer, provider, model, effort and usage controls stay in place.
+
+![BB Live showing lead progress, a project decision and the Chief of Staff conversation](orchestrator/docs/visual-chat.png)
+
+[Install](#install) · [Project summary](orchestrator/docs/project-brief.png) · [Live run](orchestrator/docs/chat-run.png) · [Experiment options](orchestrator/docs/chat-scope.png) · [Usage](orchestrator/docs/chat-usage.png)
+
+## Try it in chat
+
+- **Select a project** to read its summary, open pull requests and review gates. Use the speech bubble to talk to its lead.
+- **Open Activity** to find unanswered requests, decisions, runs and results. Jump to an update, hide a card or collapse the panel. Drag dividers to make room for the conversation.
+- **Watch a run** while the lead sleeps. A [reporting runner](orchestrator/docs/runner-progress.md) can publish completed units and totals directly. Without a reporter, the lead’s plan shows the last known progress.
+- **Compare experiments** and edit a follow-up before sending it. The [lead](orchestrator/skills/bb-lead-progress/SKILL.md) and [Chief of Staff](orchestrator/skills/bb-cos-brief/SKILL.md) guides explain how updates reach chat.
+
+## Install
+
+> **Already using Orchestrator?** Both versions use the same `orchestrator` plugin ID. Use a separate bb server with its own data directory for a side-by-side trial. Installing in your current server can replace the existing plugin. Record its source and back up your data before switching.
+
+On a fresh bb server that meets the [requirements](#requirements), install the combined version from this fork.
+
+```sh
+bb plugin install git:https://github.com/MarenaMarco/bb-orchestrator.git@main --subdirectory orchestrator
+```
+
+Review the source and resolved commit before confirming. Plugins run with full trust. Verify the running plugin with `bb plugin list`, then open **Orchestrator → Chat**. For a reproducible install, replace `main` with the full commit SHA you reviewed.
+
+<details>
+<summary>Install through the BB Live marketplace instead</summary>
+
+```sh
+bb marketplace add git:https://github.com/MarenaMarco/bb-orchestrator.git@main
+bb plugin install orchestrator@bb-live
+```
+
+The catalog lists only BB Live. Usage Meter and codex-lb remain available from the [upstream repository](https://github.com/alexk-17/bb-orchestrator).
+
+</details>
+
+## Fork maintenance
+
+This fork’s `main` combines [lead progress](https://github.com/alexk-17/bb-orchestrator/pull/38), [project summaries](https://github.com/alexk-17/bb-orchestrator/pull/39) and [visual chat](https://github.com/alexk-17/bb-orchestrator/pull/40).
+The inherited `orchestrator-v*` tags identify upstream releases. Use this fork’s branch or a reviewed commit for BB Live.
+To bring in upstream changes, merge [upstream main](https://github.com/alexk-17/bb-orchestrator/tree/main) on a test branch, then check the build, types, tests and chat layout before updating the fork.
+
+## Requirements
+
+- bb 0.49 or newer for the Orchestrator and codex-lb, 0.39 or newer for Usage Meter.
+- `git` on the machine running the bb server (bb clones and builds the plugin on install).
+- A signed-in agent provider on the execution host. The Orchestrator defaults to Claude Code and lets you configure a provider for each role.
+
+## Repository contents
 
 - **Orchestrator** (`orchestrator/`) gives bb threads roles and runs them as a team. A Chief of Staff (CoS) triages, a
   Steward watches the host, each project has a lead, and the leads start threads. Questions come to you as cards with
@@ -15,49 +66,6 @@ Three plugins for [bb](https://getbb.app), the agent orchestration app:
   balancer. The base URL, API key variable, codex binary, `CODEX_HOME` and model are plugin settings, not wrapper
   scripts. `bb codex-lb status` reports health, usage and reset credits, and the pool's limits show in bb's Provider
   usage card. See [codex-lb/README.md](codex-lb/README.md).
-
-Each plugin installs and updates on its own.
-
-## Requirements
-
-- bb 0.49 or newer for the Orchestrator and codex-lb, 0.39 or newer for Usage Meter.
-- `git` on the machine running the bb server (bb clones and builds the plugin on install).
-- A signed-in agent provider on the execution host. The Orchestrator defaults to Claude Code and lets you configure a provider for each role.
-
-## Install
-
-Add this repository as a bb marketplace, then install any of the plugins from it:
-
-```sh
-bb marketplace add git:github.com/alexk-17/bb-orchestrator@main
-bb plugin install orchestrator@bb-orchestrator
-bb plugin install usage-meter@bb-orchestrator
-bb plugin install codex-lb@bb-orchestrator
-```
-
-Or install straight from git, without the marketplace. Each plugin has its own release tags (`orchestrator-vX.Y.Z`,
-`usage-meter-vX.Y.Z`, `codex-lb-vX.Y.Z`), so give the plugin's folder and tag prefix:
-
-```sh
-bb plugin install git:https://github.com/alexk-17/bb-orchestrator.git@^1.0.0 --subdirectory orchestrator --tag-prefix orchestrator-
-bb plugin install git:https://github.com/alexk-17/bb-orchestrator.git@^0.3.0 --subdirectory usage-meter --tag-prefix usage-meter-
-bb plugin install git:https://github.com/alexk-17/bb-orchestrator.git@^0.1.0 --subdirectory codex-lb --tag-prefix codex-lb-
-```
-
-bb shows the exact tag and commit it resolved and asks you to confirm. Plugins run with full trust on your machine, so
-read what you install.
-
-## Update
-
-Both install forms track a version range, so new releases reach you without reinstalling:
-
-```sh
-bb plugin outdated              # list compatible updates
-bb plugin update orchestrator   # apply one (or: bb plugin update --all)
-```
-
-bb never applies updates on its own. If an update fails to start, bb rolls back to the version you had. A release is
-never retagged: a fix ships as a new version.
 
 ## Getting started
 

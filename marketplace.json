@@ -1,55 +1,31 @@
 {
   "$schema": "https://getbb.app/schemas/marketplace-v2.schema.json",
   "schemaVersion": 2,
-  "name": "bb-orchestrator",
-  "displayName": "bb-orchestrator",
-  "description": "The Orchestrator, Usage Meter and codex-lb plugins for bb.",
+  "name": "bb-live",
+  "displayName": "BB Live",
+  "description": "An independent fork of BB Orchestrator with project summaries, run progress and interactive chat.",
   "plugins": [
     {
       "id": "orchestrator",
-      "displayName": "Orchestrator",
-      "description": "Run bb threads as a team: a Chief of Staff, a Steward, project leads and their threads, with questions and deliverables that come to you.",
-      "icon": { "url": "./icons/orchestrator.svg" },
-      "tags": ["agents", "orchestration", "workflow"],
-      "author": { "name": "alexk-17", "github": "alexk-17" },
+      "displayName": "BB Live · Orchestrator",
+      "description": "Check lead progress, review decisions and compare experiments alongside your BB conversation. Shares the upstream orchestrator plugin ID.",
+      "icon": {
+        "url": "./icons/orchestrator.svg"
+      },
+      "tags": [
+        "agents",
+        "orchestration",
+        "workflow"
+      ],
+      "author": {
+        "name": "Marco Marena and alexk-17",
+        "github": "MarenaMarco"
+      },
       "source": {
         "git": {
-          "url": "https://github.com/alexk-17/bb-orchestrator.git",
+          "url": "https://github.com/MarenaMarco/bb-orchestrator.git",
           "subdir": "orchestrator",
-          "range": "^1.0.0",
-          "tagPrefix": "orchestrator-"
-        }
-      }
-    },
-    {
-      "id": "usage-meter",
-      "displayName": "Usage Meter",
-      "description": "Your Claude subscription limits as two rings on a sidebar button, and a page that shows where the usage went.",
-      "icon": { "url": "./usage-meter/icon.svg" },
-      "tags": ["usage", "limits", "claude"],
-      "author": { "name": "alexk-17", "github": "alexk-17" },
-      "source": {
-        "git": {
-          "url": "https://github.com/alexk-17/bb-orchestrator.git",
-          "subdir": "usage-meter",
-          "range": "^0.3.0",
-          "tagPrefix": "usage-meter-"
-        }
-      }
-    },
-    {
-      "id": "codex-lb",
-      "displayName": "codex-lb",
-      "description": "Run bb's Codex threads through a codex-lb load balancer, configured in plugin settings, with the pool's health, usage and reset credits.",
-      "icon": { "url": "./codex-lb/icon.svg" },
-      "tags": ["codex", "usage", "providers"],
-      "author": { "name": "alexk-17", "github": "alexk-17" },
-      "source": {
-        "git": {
-          "url": "https://github.com/alexk-17/bb-orchestrator.git",
-          "subdir": "codex-lb",
-          "range": "^0.1.0",
-          "tagPrefix": "codex-lb-"
+          "ref": "main"
         }
       }
     }
