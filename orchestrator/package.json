@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-orchestrator",
-  "version": "2.1.6-bblive.1",
+  "version": "2.1.6-bblive.2",
   "private": true,
   "type": "module",
   "description": "BB Live preview with interactive project progress, run updates and decisions in native bb chat.",

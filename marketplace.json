@@ -25,12 +25,12 @@
         "git": {
           "url": "https://github.com/MarenaMarco/bb-orchestrator.git",
           "subdir": "orchestrator",
-          "ref": "bb-live-preview-1"
+          "ref": "bb-live-preview-2"
         }
       },
       "screenshots": [
-        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-1/orchestrator/docs/bb-live-overview.png",
-        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-1/orchestrator/docs/bb-live-comparison.png"
+        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-2/orchestrator/docs/bb-live-overview.png",
+        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-2/orchestrator/docs/bb-live-comparison.png"
       ]
     }
   ]
