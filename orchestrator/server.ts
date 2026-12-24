@@ -1,3 +1,4 @@
+import { roleSkills, visualGuidance } from "./core/visual-guidance.ts";
 import { ScopeConflict } from "./core/scope-discussion.ts";
 import { scopeBadge } from "./core/owner-turn.ts";
 import { projectTrails } from "./core/project-trail.ts";
@@ -2481,7 +2482,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (mem.map) recordFolder(mem.map.folder, mem.map.project);
     return {
       tools: [...effectiveRoleTools(TOOLS_BY_ROLE, engine.settings.scopeDiscussion)[role], ...mem.tools],
-      skills: mem.tools.length ? ["orchestrator", "memory"] : ["orchestrator"],
+      skills: roleSkills(role, mem.tools.length > 0),
       instructions: [
         roleBrief(ownerWords(cfg.ownerName))[role],
         role === "lead" && engine.settings.scopeDiscussion && "For a scope discussion use orch_scope_respond(decisionId, replyTo, text, retryKey) for each pending owner note. Acknowledging mail leaves the turn open. Use orch_ask(revises, why) to revise your own question.",
@@ -2499,9 +2500,11 @@ export default async function plugin(bb: BbPluginApi) {
   bb.agents.contributeInstructions(({ threadId }) => {
     const a = threadId ? engine.agentByThread(threadId) : null;
     if (!a) return null;
-    if (!engine.settings.batchInbox) return `[orchestrator] Your current inbox (as of ${new Date().toISOString()}):\n${engine.inbox(a).text}`;
+    const guide = visualGuidance(a.role);
+    const suffix = guide ? "\n\n" + guide : "";
+    if (!engine.settings.batchInbox) return `[orchestrator] Your current inbox (as of ${new Date().toISOString()}):\n${engine.inbox(a).text}` + suffix;
     const delivery = "Batch inbox: a debounced wake carries your unread mail and its cursor (hidden from the owner's transcript; any owner message stays visible). Handle it, then orch_ack(through=<cursor>). Keep your reply to a wake silent or to one short line (save full replies for the owner's own messages). Replies do not ack unread. INFO stays quiet unless needs_reply or due. Decision outcomes still use orch_ack(id,outcome). After compacting, call orch_inbox(recovery=true) to re-pull fresh state from the DB. ";
-    return `[orchestrator] ${delivery}Your current recovery view (not a digest read; as of ${new Date().toISOString()}):\n${engine.inbox(a).text}`;
+    return `[orchestrator] ${delivery}Your current recovery view (not a digest read; as of ${new Date().toISOString()}):\n${engine.inbox(a).text}` + suffix;
   });
 
   bb.events.on("thread.created", async ({ thread }) => {
