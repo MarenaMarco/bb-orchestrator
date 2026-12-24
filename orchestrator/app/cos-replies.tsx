@@ -6,6 +6,7 @@ import { rpcContract, type Board, type FeedMsg } from "../contract.ts";
 import { touches } from "../change-notice.ts";
 import { useChangeNotice } from "./change-listener.ts";
 import { useDetailQuery } from "./detail-query.ts";
+import {ReplyTags} from "./project-pill.tsx";
 import { AgentFace, type Face } from "./face.tsx";
 import { MsgState, nameOf } from "./cos-messages.tsx";
 import { useIdentity } from "./identity.ts";
@@ -35,6 +36,7 @@ function EntryRow({ e, now, faces, cosTitle, after }: { e: CosEntry; now: number
         <span className="font-medium text-foreground">{who.name}</span>
         <span>· {ago(m.at, now)}</span>
       </div>
+      {!mine && <ReplyTags text={m.text}/>}
       <div className={cx("max-w-[85%] min-w-0 text-sm", mine && "rounded-lg bg-muted px-3 py-2")}>
         {e.re ? <p className="m-0 mb-1 truncate text-xs text-muted-foreground">Re: {e.re}</p> : null}
         <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{mine ? m.text : replyText(m.text)}</p>
@@ -121,6 +123,7 @@ export function CosReplies({ agents, refetchAll, trailing }: { agents: Board["ag
             </span>
           ) : null}
         </Button>
+        {!open && !pending.length && latestReply && <ReplyTags text={latestReply.text} compact/>}
         {trailing ? <div className="flex shrink-0 items-center">{trailing}</div> : null}
       </div>
       {fold.mounted ? (
