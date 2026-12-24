@@ -977,7 +977,7 @@ function OrchestratorPanel({ subPath: requested }: PluginNavPanelProps) {
     <TooltipProvider>
     <OverlayBoundary.Provider value={touch ? panel : null}>
     <DeliverableIndexProvider>
-    <div ref={root} data-orch="" data-live-desktop={desktop || undefined} data-view={focusedView} data-phone={phone || undefined} onPointerDownCapture={pointerPressed} onClickCapture={(e) => (besideNext.current = !compact && (e.metaKey || e.ctrlKey) ? Date.now() : 0)} className="flex h-full min-h-0 flex-1 flex-col" data-content-width={(!phone && config.data?.contentWidth) || undefined} style={{ ...pageBackgroundStyle(config.data?.pageBackground, cssSupports), ...contentWidthStyle(phone ? undefined : config.data?.contentWidth) }}>
+    <div ref={root} data-orch="" data-view={focusedView} data-phone={phone || undefined} data-live-desktop={desktop || undefined} onPointerDownCapture={pointerPressed} onClickCapture={(e) => (besideNext.current = !compact && (e.metaKey || e.ctrlKey) ? Date.now() : 0)} className="flex h-full min-h-0 flex-1 flex-col" data-content-width={(!phone && config.data?.contentWidth) || undefined} style={{ ...pageBackgroundStyle(config.data?.pageBackground, cssSupports), ...contentWidthStyle(phone ? undefined : config.data?.contentWidth) }}>
       {desktop && <style>{desktopSidebarCss}</style>}
       <Look />
       <style href={styleHref("orch-panes", paneCss)} precedence="default">

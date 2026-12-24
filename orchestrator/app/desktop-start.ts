@@ -8,12 +8,12 @@ export function startInChat(initial: string, current: string): boolean {
   return initial === root && current === root;
 }
 
-// Apply only inside the mounted desktop panel. Leave BB's own persisted sidebar preference alone.
+// This style is mounted only while the desktop panel is open. Keep BB's sidebar preference intact.
 // The compact layout still needs BB navigation when there is no room for the lead directory.
 export const desktopSidebarCss = `
   @media (min-width: 768px) {
-    [data-app-shell]:has([data-orch][data-live-desktop]) [data-variant="sidebar"][data-side="left"]:not(:has([data-orch])),
-    [data-app-shell]:has([data-orch][data-live-desktop]) button[data-sidebar="trigger"]:not([data-orch] *) {
+    [data-app-shell] [data-variant="sidebar"][data-side="left"]:not(:has([data-orch])),
+    [data-app-shell] button[data-sidebar="trigger"]:not([data-orch] *) {
       display: none !important;
     }
   }
