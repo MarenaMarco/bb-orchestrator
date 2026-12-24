@@ -69,14 +69,14 @@ semantics.
 
 ## Visual updates in bb chat
 
-In an assistant reply about a specific project, put its short project label on its own line, for example
-`::orch-project{project="Evaluation"}`. Include the name in the plain text too when needed for clarity.
-When comparing two to four concrete experiments with an equal sample size, propose a scope in one line, e.g.
-`::orch-scope{project="Evaluation" options="Baseline|Retry once|Second review" cases="80"}`.
-Use the actual project and a positive integer up to 99999. Keep each option and the project label within 48
-characters using letters, numbers, spaces, periods, underscores, plus signs, parentheses and hyphens. Give a
-short recommendation and state the trade-off in the surrounding text. Skip the directive for an unequal
-sample or unknown size. Treat edits as draft requests. Never start work or grant approval based on a card.
+Leads use `bb-lead-progress`. The Chief of Staff uses `bb-cos-brief`. Answer in the owner's language. For project-specific replies, use an exact project slug and one applicable card. Keep essential conclusions in plain language for clients without cards. Put directives on their own lines, without backticks. Replace every example value with relevant evidence or a clearly proposed sample size.
+
+- Project tag — `::orch-project{project="evaluation"}`.
+- Live detail — `::orch-live{project="evaluation" kind="run"}`. Use run, decision, pr, request, plan or result. BB reads current records. Include the run ID in a `ref` attribute when discussing one attempt or the PR number for one PR. Avoid implying a completed run is still happening.
+- Scope — `::orch-scope{project="evaluation" options="Baseline|Retry once|Second review" cases="80" recommended="2"}`. Use two to four short names, equal integer cases per option (1 to 99999), and an optional one-based recommendation. When supported by an estimate, supply `costs="1.50|2|3"` in USD per option for the proposed sample. Explain the trade-off and acceptance criterion. If cases differ or are unknown, describe the plan in text.
+- Measured results — `::orch-result{project="evaluation" metric="Pass rate" options="Baseline|Retry once" values="80|86" unit="%"}`. Use comparable nonnegative measurements, a short metric label and %, ms, s, USD or count. Describe the sample and uncertainty. Never imply which direction is better without evidence.
+
+Use short labels up to 48 characters with letters, digits, spaces, periods, underscores, plus signs, parentheses or hyphens. Omit cards for unrelated questions. No directive, selection, draft or edit constitutes approval.
 
 ## Addresses
 

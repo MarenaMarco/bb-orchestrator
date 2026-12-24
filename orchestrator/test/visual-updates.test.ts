@@ -29,9 +29,22 @@ test("verified counts can change without a new chat and can invalidate one dismi
 
 test("only actionable projects appear and an outstanding blocker wins", () => {
   const a = row("Run processed 25/50 cases");
-  assert.deepEqual(updates([{ ...a, heldAt: now }, { ...a, archivedAt: now }, { ...a, lead: null }], now), []);
+  assert.deepEqual(
+    updates(
+      [
+        { ...a, heldAt: now },
+        { ...a, archivedAt: now },
+        { ...a, lead: null },
+      ],
+      now,
+    ),
+    [],
+  );
   a.status.blockers = ["Approval pending"];
-  assert.deepEqual(updates([a], now).map(x => x.label), ["Blocked", "Run · 50%"]);
+  assert.deepEqual(
+    updates([a], now).map((x) => x.label),
+    ["Blocked", "Run · 50%"],
+  );
 });
 
 test("runner updates arrive while the lead is idle and heartbeats keep dismissals", () => {
@@ -44,4 +57,94 @@ test("runner updates arrive while the lead is idle and heartbeats keep dismissal
   const [c] = updates([{ ...p, runs: [{ ...r, phase: "failed" }] }], now);
   assert.equal(c?.label, "Failed · 70%");
   assert.notEqual(c?.key, a?.key);
+});
+
+import { card } from "./fixtures/drilldown.ts";
+import { comparison, gates, pendingTurns, projectTags, type ChatLine } from "../app/visual-updates.ts";
+
+test("identical run keeps dismissal across a real advance, while retry and terminal events resurface", () => {
+  const runner = { id: "bench-1", phase: "running", done: 0, total: 92, unit: "items", at: now } as const;
+  const item = (r: Partial<NonNullable<typeof project.runs>[number]>) => updates([{ ...project, runs: [{ ...runner, ...r }] }], now)[0];
+  assert.equal(item({ done: 75 })?.key, item({})?.key);
+  assert.notEqual(item({ done: 92, phase: "finished" })?.key, item({})?.key);
+  assert.notEqual(item({ id: "bench-2" })?.key, item({})?.key);
+  assert.equal(item({ done: 92 })?.run?.label, "Finalizing");
+});
+test("multiple requests stay separate, acknowledgement is not a reply, and a decision keeps its actual recommendation", () => {
+  const m = { id: "a", state: "closed", text: "One", note: null, followUp: null, outcome: null, at: now, answeredAt: null };
+  const direct = {
+    unread: false,
+    messages: [m, { ...m, id: "b", state: "delivered" }, { ...m, id: "c", outcome: "replied" }, { ...m, id: "d", outcome: "cancelled" }],
+  };
+  const rows = updates([{ ...project, direct }], now, [card]);
+  assert.equal(rows[0].card?.options.find((o) => o.recommended)?.id, "yes");
+  assert.deepEqual(
+    rows.filter((r) => r.kind === "request").map((x) => x.ref),
+    ["a", "b"],
+  );
+  assert.equal(updates([project], now, [{ ...card, deferred: true }]).length, 0);
+});
+test("never treat a worker wake or another turn's answer as a user exchange", () => {
+  const a: ChatLine = { id: "one", role: "user", turnId: "turn-1", createdAt: now, text: "A", initiator: "user" };
+  const b = { ...a, id: "two", turnId: "turn-2" };
+  const rows = [
+    a,
+    b,
+    { ...a, initiator: "agent" },
+    { ...a, initiator: "system" },
+    { ...a, turnRequest: { status: "rejected" } },
+    { ...b, role: "assistant" },
+  ];
+  assert.deepEqual(
+    pendingTurns(rows, "").map((r) => r.ref),
+    ["one"],
+  );
+  assert.equal(pendingTurns([...rows, { ...a, role: "assistant" }], "").length, 0);
+});
+test("DPR and QA require explicit project evidence for this PR, not just green CI", () => {
+  const pr = { url: "https://github.com/owner/repo/pull/3", number: 3, checks: "passing", review: "approved", attention: null, state: "open" };
+  assert.deepEqual(
+    gates(project, pr, now).map((g) => g.state),
+    ["approved", "Unknown", "passing", "Unknown", "open"],
+  );
+  const p = {
+    ...project,
+    status: {
+      ...project.status!,
+      steps: [
+        { title: "QA #4", state: "done" as const },
+        { title: "DPR #3", state: "done" as const },
+      ],
+    },
+  };
+  assert.equal(gates(p, pr, now)[1].state, "done");
+  assert.equal(gates(p, pr, now)[3].state, "Unknown");
+});
+test("only validated, equal-length measured series and cost estimates are rendered", () => {
+  const attrs = { ...data, metric: "Success", values: "0|40|90", unit: "%" };
+  assert.equal(comparison(attrs)?.max, 100);
+  for (const values of ["90|110|100", "20|50", "0|1|-1", "1|2|NaN", "4|3|<a>"]) assert.equal(comparison({ ...attrs, values }), null);
+  assert.equal(proposal({ ...data, recommended: "4" }), null);
+  assert.equal(proposal({ ...data, costs: "2|3" }), null);
+  assert.deepEqual(proposal({ ...data, recommended: "2", costs: "10|20|30" })?.costs, [10, 20, 30]);
+  assert.deepEqual(projectTags("kiteboard", [project]), []);
+  assert.deepEqual(projectTags("For XYZ today", [{ ...project, name: "XYZ: model comparison" }]), ["kite"]);
+  assert.deepEqual(projectTags("Check EX-127 for QA", [{ ...project, name: "Sample — EX-127" }]), ["kite"]);
+  assert.deepEqual(projectTags("The Kite project", [project]), ["kite"]);
+  assert.deepEqual(
+    projectTags("Shared name", [
+      { ...project, name: "Shared name" },
+      { ...project, slug: "kite-2", name: "Shared name" },
+    ]),
+    [],
+  );
+});
+import { reconcileTurns } from "../app/visual-updates.ts";
+test("a request survives navigation and page rollover until its turn gets a reply", () => {
+  const request = { id: "q", initiator: "user", role: "user", turnId: "t", createdAt: 1234, text: "Follow up?" };
+  const tracked = reconcileTurns([], [request], "kite");
+  const other = { ...request, role: "assistant", id: "another", turnId: "u", text: "Done" };
+  const carried = reconcileTurns(tracked, [other], "kite");
+  assert.equal(carried[0].row.detail, "Follow up?");
+  assert.equal(reconcileTurns(carried, [{ ...other, turnId: "t" }], "kite").length, 0);
 });
