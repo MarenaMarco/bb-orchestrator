@@ -15,6 +15,7 @@ import {
   Gamepad2,
   GitPullRequest,
   GripVertical,
+  House,
   MessageCircle,
   PackageCheck,
   PanelLeft,
@@ -107,7 +108,8 @@ function SubLink({ active, count, onClick, onBeside, onDrag, besideLabel, childr
   );
 }
 
-export function PageSidebar({ directory, nav, view, counts, rail, onToggle, onGo, onBeside, onDrag }: {
+export function PageSidebar({ onHome, directory, nav, view, counts, rail, onToggle, onGo, onBeside, onDrag }: {
+  onHome?: () => void;
   directory?: DirectoryProps;
   nav: Nav;
   view: string;
@@ -200,6 +202,12 @@ export function PageSidebar({ directory, nav, view, counts, rail, onToggle, onGo
           </SidebarContent>
           <SidebarFooter data-nav-group="bottom" className={cn("pt-0", rail && RAIL_TOUCH_PAD)}>
             <Separator className="mb-1" />
+            {onHome && (
+              <Button type="button" aria-label="BB Home" title="BB Home" variant="ghost"
+                size={rail ? "icon-sm" : "sm"} className={rail ? "mx-auto" : "w-full justify-start text-xs"} onClick={onHome}>
+                <House />{!rail && "BB Home"}
+              </Button>
+            )}
             <UsageShortcut rail={rail}/>
             <SidebarMenu>{nav.bottom.map(renderItem)}</SidebarMenu>
           </SidebarFooter>

@@ -58,6 +58,7 @@ import { HOW_IT_WORKS } from "./app/guide.ts";
 import { showStartHere } from "./app/start-steps.ts";
 import { TooltipProvider } from "./app/ui/tooltip.tsx";
 import { OverlayBoundary } from "./app/ui/utils.ts";
+import { desktopSidebarCss, isMacDesktop, startInChat } from "./app/desktop-start.ts";
 import { PANEL_PATH } from "./app/open-proof.ts";
 import { shownTabs } from "./app/hidden-tabs.ts";
 import { MAIN, WATCH, navOf, placeOf } from "./app/nav.ts";
@@ -173,7 +174,31 @@ function targetOf(el: EventTarget | null): TargetLike {
   return { tagName: el.tagName, type: (el as HTMLInputElement).type, isContentEditable: el.isContentEditable, role: el.getAttribute("role"), insideRole: el.closest("[role=menu],[role=listbox]")?.getAttribute("role") ?? null, leave: (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && where({ tagName: "INPUT", type: (el as HTMLInputElement).type }) === "text")) && el.getAttribute("aria-expanded") !== "true" };
 }
 
-function OrchestratorPanel({ subPath }: PluginNavPanelProps) {
+const desktop = typeof navigator !== "undefined" && isMacDesktop(navigator.userAgent);
+
+// BB mounts the overlay once per window. Consume the launch before navigating so that returning
+// to Home, opening a thread or remounting the overlay never steals the user's current location.
+let launchHandled = false;
+function DesktopStart() {
+  const navigate = useBbNavigate();
+  useEffect(() => {
+    if (launchHandled || window !== window.top) return;
+    launchHandled = true;
+    const entry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (!entry || entry.type === "back_forward" || !startInChat(entry.name, location.href)) return;
+    // The host focuses its empty composer during startup. Preserve real text if someone
+    // already started a draft while the plugin downloaded.
+    const field = document.activeElement;
+    if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+      if (field.value.trim()) return;
+    } else if (field instanceof HTMLElement && field.isContentEditable && field.innerText.trim()) return;
+    navigate.toPluginPanel(PANEL_PATH, { subPath: "chat", replace: true });
+  }, [navigate]);
+  return null;
+}
+
+function OrchestratorPanel({ subPath: requested }: PluginNavPanelProps) {
+  const subPath = desktop && !requested ? "chat" : requested;
   const navigate = useBbNavigate();
   // the URL as toPath writes it, so our own URLs, links and old spellings compare equal
   const here = canonical(subPath, VIEWS);
@@ -952,7 +977,8 @@ function OrchestratorPanel({ subPath }: PluginNavPanelProps) {
     <TooltipProvider>
     <OverlayBoundary.Provider value={touch ? panel : null}>
     <DeliverableIndexProvider>
-    <div ref={root} data-orch="" data-view={focusedView} data-phone={phone || undefined} onPointerDownCapture={pointerPressed} onClickCapture={(e) => (besideNext.current = !compact && (e.metaKey || e.ctrlKey) ? Date.now() : 0)} className="flex h-full min-h-0 flex-1 flex-col" data-content-width={(!phone && config.data?.contentWidth) || undefined} style={{ ...pageBackgroundStyle(config.data?.pageBackground, cssSupports), ...contentWidthStyle(phone ? undefined : config.data?.contentWidth) }}>
+    <div ref={root} data-orch="" data-live-desktop={desktop || undefined} data-view={focusedView} data-phone={phone || undefined} onPointerDownCapture={pointerPressed} onClickCapture={(e) => (besideNext.current = !compact && (e.metaKey || e.ctrlKey) ? Date.now() : 0)} className="flex h-full min-h-0 flex-1 flex-col" data-content-width={(!phone && config.data?.contentWidth) || undefined} style={{ ...pageBackgroundStyle(config.data?.pageBackground, cssSupports), ...contentWidthStyle(phone ? undefined : config.data?.contentWidth) }}>
+      {desktop && <style>{desktopSidebarCss}</style>}
       <Look />
       <style href={styleHref("orch-panes", paneCss)} precedence="default">
         {paneCss}
@@ -961,7 +987,7 @@ function OrchestratorPanel({ subPath }: PluginNavPanelProps) {
       <ShortcutUi onGo={go} />
       <DeliverablePrefetch />
       <div className="flex min-h-0 flex-1">
-        {!compact ? <PageSidebar nav={nav} directory={{
+        {!compact ? <PageSidebar nav={nav} onHome={desktop ? () => navigate.toCompose() : undefined} directory={{
               projects: projects.data,
               current: focusedView === "chat" || focusedView === "projects" ? focused.route.path[0] : undefined,
               onOpen: (slug, view) => act(lay.current!.focus, { view, path: [slug], params: view==="projects"?{summary:"1"}:{} }, "push")
@@ -1030,6 +1056,7 @@ function usePageTitle({ subPath }: PluginNavPanelProps) {
 }
 
 export default definePluginApp((app) => {
+  if (desktop) app.slots.experimental_appOverlay?.({ id: "live-desktop-start", component: DesktopStart });
   app.slots.experimental_messageMetadata?.({ id: "orch-context", placement:"above", component: AutoTag });
   app.slots.messageDirective({ id: "orch-live", component: LiveDirective });
   app.slots.messageDirective({ id: "orch-result", component: ResultDirective });
