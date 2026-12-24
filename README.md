@@ -1,49 +1,55 @@
 # BB Live
 
-BB Live is an independent fork of [Alex Kim’s BB Orchestrator](https://github.com/alexk-17/bb-orchestrator) for [bb](https://getbb.app).
-Stay in the Chief of Staff conversation while you check a run, review a blocker or decide what a lead should try next.
-The native composer, provider, model, effort and usage controls stay in place.
+**Follow your leads without leaving chat.** BB Live is an independent preview of [Alex Kim’s BB Orchestrator](https://github.com/alexk-17/bb-orchestrator). It runs inside [bb](https://getbb.app) and keeps the native composer, model picker, effort and usage controls.
 
-![BB Live showing lead progress, a project decision and the Chief of Staff conversation](orchestrator/docs/visual-chat.png)
+[Install Preview 1](#install) · [Try the workflow](#try-the-workflow) · [Runner guide](orchestrator/docs/runner-progress.md) · [Upstream project](https://github.com/alexk-17/bb-orchestrator)
 
-[Install](#install) · [Project summary](orchestrator/docs/project-brief.png) · [Live run](orchestrator/docs/chat-run.png) · [Experiment options](orchestrator/docs/chat-scope.png) · [Usage](orchestrator/docs/chat-usage.png)
+![BB Live overview with seven example projects, two unanswered requests, a run at 64% and pull request checks beside chat](orchestrator/docs/bb-live-overview.png)
 
-## Try it in chat
-
-- **Select a project** to read its summary, open pull requests and review gates. Use the speech bubble to talk to its lead.
-- **Open Activity** to find unanswered requests, decisions, runs and results. Jump to an update, hide a card or collapse the panel. Drag dividers to make room for the conversation.
-- **Watch a run** while the lead sleeps. A [reporting runner](orchestrator/docs/runner-progress.md) can publish completed units and totals directly. Without a reporter, the lead’s plan shows the last known progress.
-- **Compare experiments** and edit a follow-up before sending it. The [lead](orchestrator/skills/bb-lead-progress/SKILL.md) and [Chief of Staff](orchestrator/skills/bb-cos-brief/SKILL.md) guides explain how updates reach chat.
+*Example workspace with sample conversations and run data.*
 
 ## Install
 
-> **Already using Orchestrator?** Both versions use the same `orchestrator` plugin ID. Use a separate bb server with its own data directory for a side-by-side trial. Installing in your current server can replace the existing plugin. Record its source and back up your data before switching.
+> **Already using Orchestrator?** The fork shares the `orchestrator` plugin ID with upstream. For a side-by-side trial, use a separate bb server with its own data directory. Installing on the same server can replace the existing plugin. A new browser window alone does not isolate an installation.
 
-On a fresh bb server that meets the [requirements](#requirements), install the combined version from this fork.
+On a fresh bb server with Git and bb 0.49 or newer, run this command. It pins the preview to a specific Git tag.
 
 ```sh
-bb plugin install git:https://github.com/MarenaMarco/bb-orchestrator.git@main --subdirectory orchestrator
+bb plugin install git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-1 --subdirectory orchestrator
 ```
 
-Review the source and resolved commit before confirming. Plugins run with full trust. Verify the running plugin with `bb plugin list`, then open **Orchestrator → Chat**. For a reproducible install, replace `main` with the full commit SHA you reviewed.
+Review the resolved source and commit before confirming. Plugins run with full trust. Run `bb plugin list` to check that `orchestrator` is running at `2.1.6-bblive.1`. Open **Orchestrator → Chat**. On an empty server, follow [Getting started](#getting-started) to set up a provider and your first project.
+
+**This is a working plugin.** Messages, approvals and retries can start real work. Editing an experiment only prepares a draft. To end an isolated trial, stop the test server and return to your original one.
 
 <details>
-<summary>Install through the BB Live marketplace instead</summary>
+<summary>Alternative installation through the BB Live marketplace</summary>
 
 ```sh
-bb marketplace add git:https://github.com/MarenaMarco/bb-orchestrator.git@main
+bb marketplace add git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-1
 bb plugin install orchestrator@bb-live
 ```
 
-The catalog lists only BB Live. Usage Meter and codex-lb remain available from the [upstream repository](https://github.com/alexk-17/bb-orchestrator).
+The catalog contains only Orchestrator. The standalone Usage Meter and codex-lb plugins are available [upstream](https://github.com/alexk-17/bb-orchestrator).
 
 </details>
 
-## Fork maintenance
+## Try the workflow
 
-This fork’s `main` combines [lead progress](https://github.com/alexk-17/bb-orchestrator/pull/38), [project summaries](https://github.com/alexk-17/bb-orchestrator/pull/39) and [visual chat](https://github.com/alexk-17/bb-orchestrator/pull/40).
-The inherited `orchestrator-v*` tags identify upstream releases. Use this fork’s branch or a reviewed commit for BB Live.
-To bring in upstream changes, merge [upstream main](https://github.com/alexk-17/bb-orchestrator/tree/main) on a test branch, then check the build, types, tests and chat layout before updating the fork.
+1. **Find your place.** Open **Overview** in Chat. Select a colored bar to inspect the project’s milestones and blockers. Pin a project to the top of Leads. The project name opens its summary and the speech bubble opens its lead chat.
+2. **See what needs you.** Select an item to bring its card into the conversation. Check unanswered requests, pull request stages and reviews. Drag a divider to resize a section, or close the panel to return to the full conversation.
+3. **Watch a run.** A [reporting runner](orchestrator/docs/runner-progress.md) can publish counts while its lead sleeps. A lead’s last plan is historical. A progress percentage measures units processed and says nothing about how many passed.
+4. **Compare options.** Choose **Compare** on a focused project, or use a lead’s proposal in chat. Change the options, sample size and budget cap. Review the draft before sending. Estimates apply to the sample size the lead quoted.
+
+![An example comparison with two selected options, 80 cases each and a $14 estimate under a $15 cap](orchestrator/docs/bb-live-comparison.png)
+
+The [lead guide](orchestrator/skills/bb-lead-progress/SKILL.md) and [Chief of Staff guide](orchestrator/skills/bb-cos-brief/SKILL.md) explain the reporting conventions. A job needs a reporter or a verified checkpoint for measured progress. Provider availability and connected services depend on your existing setup.
+
+## About this fork
+
+This preview combines [lead progress](https://github.com/alexk-17/bb-orchestrator/pull/38), [project summaries](https://github.com/alexk-17/bb-orchestrator/pull/39) and [visual chat](https://github.com/alexk-17/bb-orchestrator/pull/40) with a new interactive overview. The three changes are included in the fork. No PR checkout or manual merging is needed.
+
+BB Live previews use `bb-live-preview-*` tags. The inherited `orchestrator-v*` tags belong to upstream. This fork retains the original [MIT license and attribution](LICENSE).
 
 ## Requirements
 

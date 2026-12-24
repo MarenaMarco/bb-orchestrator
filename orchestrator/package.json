@@ -1,9 +1,9 @@
 {
   "name": "bb-plugin-orchestrator",
-  "version": "2.1.5",
+  "version": "2.1.6-bblive.1",
   "private": true,
   "type": "module",
-  "description": "Orchestration for bb: roles, decisions, mail and the Steward, in one plugin.",
+  "description": "BB Live preview with interactive project progress, run updates and decisions in native bb chat.",
   "bin": {
     "cloud": "./cloud/bin/cloud"
   },
@@ -13,7 +13,7 @@
   },
   "bb": {
     "name": "Orchestrator",
-    "description": "Roles (CoS, Steward, leads, threads), decisions for you, mail between agents, and the Steward's host alarms.",
+    "description": "BB Live preview for Orchestrator. Track leads, run progress and decisions alongside chat.",
     "branding": {
       "icon": "Workflow"
     },
