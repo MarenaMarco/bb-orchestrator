@@ -1,3 +1,4 @@
+import { css, KIND_TONES } from "./palette.ts";
 import { ProjectTrail } from "./studio-trail.tsx";
 import { useState, type ReactNode } from "react";
 import {
@@ -52,9 +53,9 @@ const accents = [
   "var(--warning-text)",
   "var(--primary)",
   "var(--success)",
-  "#b59af9",
-  "#e6a1c2",
-  "#63b8ea",
+  css(KIND_TONES.merge),
+  css(KIND_TONES.asked),
+  css(KIND_TONES.report),
   "var(--muted-foreground)",
   "var(--primary)",
 ];

@@ -1,5 +1,6 @@
+import { css, KIND_TONES } from "./palette.ts";
 import { selectionCost, constrainDraft } from "./studio.ts";
-import { ProjectPill } from "./project-pill.tsx";
+import { ProjectPill, tinted } from "./project-pill.tsx";
 import { VisualButton } from "./ui/visual-button.tsx";
 import { LiveContext } from "./chat-widgets.tsx";
 import { Button } from "./ui/button.tsx";
@@ -26,7 +27,7 @@ export function ScopeEditor({ proposal: p, threadId }: { proposal: Scope; thread
   const estimate = base ? selectionCost(p.costs, off, samples, p.cases) : null;
   const draft = constrainDraft(base, budget, estimate);
   const over = !!draft && budget.trim() !== "" && estimate !== null && estimate > Number(budget);
-  const colors = ["#60b4ff", "#64cfac", "#c59bf6", "#eab266"];
+  const colors = [KIND_TONES.message, KIND_TONES.notice, KIND_TONES.triaging, KIND_TONES.deferred].map((tone) => css(tone));
   const insert = () => {
     if (draft && composer && !composer.isSubmitting) {
       composer.insert(draft, { at: "end", block: true });
@@ -56,8 +57,8 @@ export function ScopeEditor({ proposal: p, threadId }: { proposal: Scope; thread
           key={choice}
           className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5"
           style={{
-            borderColor: off.includes(i) ? undefined : colors[i] + "65",
-            backgroundColor: off.includes(i) ? undefined : colors[i] + "0d",
+            borderColor: off.includes(i) ? undefined : tinted(colors[i], 40),
+            backgroundColor: off.includes(i) ? undefined : tinted(colors[i], 5),
           }}
         >
           <span className="text-xs font-semibold" style={{ color: colors[i] }}>
