@@ -60,6 +60,36 @@ const LOOK = `
  * [data-bb-plugin] but sit outside [data-orch]. Menu rows grow for real, and a text field is 16 px or iOS zooms the page.
  */
 @media (pointer: coarse) {
+  /* The compact chat keeps controls in one row. Detail panes own their scrolling. */
+  [data-phone-activity] [data-provider-usage],
+  [data-phone-panel] :is([aria-label="Close activity"], [data-lead-open], [data-pin-lead]) {
+    width:44px; height:44px; flex-shrink:0;
+  }
+  [data-phone-panel] :is([data-studio-home],[data-studio-list],[data-phone-leads], [data-role-guide]) { min-height:44px; font-size:14px; }
+  [data-phone-panel] [data-progress-project] { min-width: 36px; }
+  [data-phone-panel] [data-lead-directory] { --lead-meter-size:12px; min-height:0; padding-top:12px; border:0; }
+  [data-phone-panel] [data-lead-directory] > div:first-of-type { display:none; }
+  [data-phone-panel] [data-lead-directory] label { min-height:44px; }
+  [data-phone-panel] [data-lead-row] { border-bottom:1px solid var(--border); border-radius:0; }
+  [data-phone-panel] [data-lead-project] { padding-block:12px; }
+  [data-phone-panel] :is([data-lead-name],[data-brief-event],[data-inbox-row]) { font-size:14px; }
+  [data-phone-panel] [data-lead-open] svg { width:18px; height:18px; }
+  [data-phone-panel] [data-activity-list] { padding:12px 14px; grid-auto-rows:max-content; }
+  [data-phone-panel] [data-brief-event] { padding-block:10px; }
+  [data-phone-panel] select { height:44px; font-size:16px; padding-inline:12px; }
+  [data-phone-panel] [data-inbox-row] { padding-block:12px; }
+  [data-phone-panel] [data-phone-tools] { min-height:44px; }
+  [data-phone-detail] [data-live-card] > div:first-child { flex-wrap:wrap; }
+  [data-phone-detail] [data-project-tag] { order:1; max-width:100%; }
+  [data-phone-detail] [data-live-card] button { min-height:36px; }
+  [data-phone-activity] { container-type:inline-size; }
+  @container (max-width: 349px) {
+    [data-phone-activity] [data-toggle-activity] span { display:none; }
+    [data-phone-activity] [data-toggle-activity] { width:44px; }
+  }
+  @media (max-height: 500px) {
+    [data-phone-activity] [data-live-run] { display:none; }
+  }
   :where([data-bb-plugin="orchestrator"] :is(button, a[href], label, input, textarea, select, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], summary):not([role^="menuitem"], [role="option"], [data-key], [class*="after:"], label *, [type="hidden"])):not([class~="absolute"], [class~="fixed"], [class~="sticky"]) { position: relative; }
   :where([data-bb-plugin="orchestrator"] :is(button, a[data-slot="button"], a[data-pr-chip], [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], summary):not([role^="menuitem"], [role="option"], [data-key], [class*="after:"], label *, [class*="-reverse"] *, [class*="overflow-x-auto"]:not([data-scroll-row]) *))::after { content: ""; position: absolute; top: 0; left: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translateX(-50%); }
   :where([data-bb-plugin="orchestrator"] :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) > :is(button, a[href], [role="button"])) { min-height: 44px; }

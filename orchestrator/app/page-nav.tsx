@@ -281,7 +281,7 @@ export function BottomBar({ view, counts, onGo }: { nav?: Nav; view: string; cou
           <span className="relative">
             {t.icon}
             {t.count ? (
-              <Badge variant={t.id === "projects" ? "destructive" : "default"} className="absolute -top-2 -right-3 tabular-nums" data-bottom-count={t.id}>
+              <Badge variant={t.id === "projects" ? "destructive" : "default"} className="absolute -top-1.5 left-3.5 min-w-4 max-w-none justify-center px-1 tabular-nums" data-bottom-count={t.id}>
                 {t.count}
               </Badge>
             ) : null}

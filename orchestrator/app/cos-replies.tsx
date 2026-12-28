@@ -69,7 +69,7 @@ function OlderEntries({ before, now, faces, cosTitle, after }: { before: number;
   );
 }
 
-export function CosReplies({ agents, refetchAll, trailing }: { agents: Board["agents"] | undefined; refetchAll: () => void; trailing?: React.ReactNode }) {
+export function CosReplies({ agents, refetchAll, trailing, hideLeads }: { hideLeads?: boolean; agents: Board["agents"] | undefined; refetchAll: () => void; trailing?: React.ReactNode }) {
   const { cosTitle } = useIdentity();
   const [open, setOpen] = useState(false);
   const q = useDetailQuery({ contract: rpcContract, method: "cosLine", input: { before: null } });
@@ -95,7 +95,7 @@ export function CosReplies({ agents, refetchAll, trailing }: { agents: Board["ag
   const fold = useFoldPresence(open, foldRef);
 
   if (items.length === 0) {
-    return <><LeadStrip />{trailing ? <div className="flex shrink-0 items-center justify-end px-3 pt-1">{trailing}</div> : null}</>;
+    return <>{!hideLeads && <LeadStrip />}{trailing ? <div className="flex shrink-0 items-center justify-end px-3 pt-1">{trailing}</div> : null}</>;
   }
 
   const pending = items.filter((entry) => entry.kind === "owner" && entry.msg && entry.msg.state !== "answered");
@@ -103,7 +103,7 @@ export function CosReplies({ agents, refetchAll, trailing }: { agents: Board["ag
 
   return (
     <>
-      <LeadStrip />
+      {!hideLeads && <LeadStrip />}
     <section className="shrink-0 border-b bg-background" aria-label="Tracked CoS replies" data-cos-replies="">
       <div className="mx-auto flex w-full max-w-[760px] min-w-0 items-center gap-1 px-2">
         <Button

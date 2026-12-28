@@ -12,6 +12,7 @@ import { useMinute } from "./status-bar.tsx";
 import { projectDisplayName, useIdentity } from "./identity.ts";
 import { LeadMeter } from "./lead-meter.tsx";
 import { leadChatView } from "./lead-chat.ts";
+import { useCoarsePhone } from "./phone.ts";
 import { usePaneShown } from "./panes.tsx";
 import { ChatLogSkeleton } from "./skeletons.tsx";
 import { Button } from "./ui/button.tsx";
@@ -156,6 +157,7 @@ export function LeadThread({
   onBack: () => void;
 }) {
   const now = useMinute();
+  const phone = useCoarsePhone();
   const shown = usePaneShown();
   if (!shown) return null;
   if (!projects) return <ChatLogSkeleton />;
@@ -164,18 +166,18 @@ export function LeadThread({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-lead-chat={slug}>
       <header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-3 py-1 text-xs">
-        <Button type="button" variant="ghost" size="icon-xs" title="Chief of Staff" aria-label="Chief of Staff" onClick={onBack}>
+        <Button type="button" variant="ghost" size="icon-xs" className={phone ? "size-11" : undefined} title="Chief of Staff" aria-label="Chief of Staff" onClick={onBack}>
           <ArrowLeft />
         </Button>
         {p && (
           <>
             <div className="min-w-0 flex-1">
-              <ProjectPill project={p} select={onProject} />
+              <ProjectPill project={p} select={onProject} compact={phone} />
             </div>
             <span className="capitalize text-muted-foreground" data-live-status="">
               {p.lead?.status}
             </span>
-            <div className="w-48 max-w-full">
+            <div className={phone ? "w-full px-1" : "w-48 max-w-full"}>
               <LeadMeter project={p} now={now} accent />
             </div>
           </>

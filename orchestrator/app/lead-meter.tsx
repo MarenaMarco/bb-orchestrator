@@ -49,7 +49,7 @@ export function LeadMeter({
         flex: compact ? "0 1 72px" : undefined,
         alignItems: "center",
         gap: 6,
-        fontSize: compact ? 10 : 12,
+        fontSize: compact ? "var(--lead-meter-size, 10px)" : 12,
         fontVariantNumeric: "tabular-nums",
       }}
     >

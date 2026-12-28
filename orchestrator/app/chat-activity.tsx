@@ -1,3 +1,5 @@
+import { useCoarsePhone } from "./phone.ts";
+import { PhoneActivity, PhoneFilter } from "./phone-activity.tsx";
 import { StudioOverview, activityIcons } from "./studio-overview.tsx";
 import { category, sections } from "./studio.ts";
 import { constrain } from "./panel-size.ts";
@@ -16,7 +18,7 @@ import { projectDisplayName, useIdentity } from "./identity.ts";
 import { proposal, updates, planRow, projectMatcher, type Update } from "./visual-updates.ts";
 import { ScopeEditor } from "./scope-proposal.tsx";
 import { ActivityFeed } from "./activity-feed.tsx";
-import { LiveContext, Draft, actionClass } from "./chat-widgets.tsx";
+import { LiveContext, LiveCard, Draft, actionClass } from "./chat-widgets.tsx";
 import { useDisplay, useRecentChat, fingerprint } from "./chat-state.ts";
 
 export type ChatProjects = {
@@ -108,12 +110,27 @@ export function ChatActivity({
   children,
   width,
   threadId,
+  directory,
+  phoneReplies,
   direct = false,
-}: ChatProjects & { children: ReactNode; width: number; threadId: string; direct?: boolean }) {
+}: ChatProjects & {
+  children: ReactNode;
+  width: number;
+  threadId: string;
+  direct?: boolean;
+  directory?: (close: () => void) => ReactNode;
+  phoneReplies?: ReactNode;
+}) {
   const { projectNames } = useIdentity();
   const root = useRef<HTMLDivElement>(null);
   const railList = useRef<HTMLDivElement>(null);
-  const wide = width >= 835;
+  const phone = useCoarsePhone();
+  const wide = !phone && width >= 835;
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [leads, setLeads] = useState(false);
+  const directoryOpen = phone && leads && !!directory;
+  const closeButton = useRef<HTMLButtonElement>(null);
+  // A phone sheet must never overwrite the desktop sidebar preference.
   const [rail, setRail] = useState<"open" | "closed" | "auto">(() => {
     try {
       if (sessionStorage.getItem("bb:studio:rail") === "closed") return "closed";
@@ -121,8 +138,13 @@ export function ChatActivity({
     return "auto";
   });
   const [overview, setOverview] = useState(true);
-  const open = rail === "open" || (rail === "auto" && width >= 960);
+  const open = phone ? phoneOpen : rail === "open" || (rail === "auto" && width >= 960);
   function setOpen(next: boolean) {
+    setLeads(false);
+    if (phone) {
+      setPhoneOpen(next);
+      return;
+    }
     setRail(next ? "open" : "closed");
     try {
       sessionStorage.setItem("bb:studio:rail", next ? "open" : "closed");
@@ -130,6 +152,19 @@ export function ChatActivity({
       /* window only */
     }
   }
+  useLayoutEffect(() => {
+    if (!phone) {
+      setPhoneOpen(false);
+      setLeads(false);
+      return;
+    }
+    if (!open) return;
+    const previous = document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLButtonElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [phone, open]);
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState("");
   const [focus, setFocus] = useState("");
@@ -191,6 +226,7 @@ export function ChatActivity({
   const project = active.find((p) => p.slug === selected) ?? active.find((p) => p.slug === current?.slug) ?? active[0];
   const railWidth = usePanelSize("activity");
   const maxRail = Math.max(266, Math.min(680, width - 480));
+  const showTools = (!phone && group === -1) || tools || scope || tickets;
   // Keep the selected item visible without scrolling the conversation or the entire page.
   useLayoutEffect(() => {
     const list = railList.current;
@@ -199,7 +235,7 @@ export function ChatActivity({
   useLayoutEffect(() => {
     const list = railList.current;
     const row = list?.querySelector<HTMLElement>('[data-inbox-row][aria-pressed="true"]');
-    if (!list || !row || scope || tickets) return;
+    if (phone || !list || !row || scope || tickets) return;
     const rect = row.getBoundingClientRect();
     const view = list.getBoundingClientRect();
     if (rect.top < view.top) list.scrollTop += rect.top - view.top;
@@ -224,13 +260,17 @@ export function ChatActivity({
     setSelected("");
     setScope(false);
     setTickets(false);
-    display.collapse(false);
-    if (index === -1) setOverview(true);
+    if (!phone) display.collapse(false);
+    if (index === -1 && !phone) setOverview(true);
     else {
       setOverview(false);
       if (wide) setOpen(true);
     }
   }
+  const showActivity = (index: number) => {
+    choose(index);
+    setOpen(true);
+  };
   const showOverview = () => {
     setOverview(true);
     setGroup(-1);
@@ -239,8 +279,8 @@ export function ChatActivity({
   };
   const inspect = (row: Update) => {
     setGroup(-1);
-    setFocus(row.key === focus ? "" : row.key);
-    display.collapse(false);
+    setFocus(!phone && row.key === focus ? "" : row.key);
+    if (!phone) display.collapse(false);
     if (!wide) setOpen(false);
   };
   const playHistory = () => {
@@ -255,6 +295,32 @@ export function ChatActivity({
   const showArchive = recording && (focus === "replay" || replay);
   const waiting = visible.filter((r) => r.kind === "request");
   const pinned = waiting[0];
+  const activityLabel = !phone && (open ? !overview : group !== -1);
+  const toggleLabel = open ? "Close right panel" : activityLabel ? "Open activity panel" : "Open project overview";
+  const toggle = (
+    <VisualButton
+      type="button"
+      data-toggle-activity=""
+      title={toggleLabel}
+      aria-label={toggleLabel}
+      className={
+        "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted aria-expanded:bg-muted " +
+        (phone ? "min-h-11 text-sm" : "min-h-8 border")
+      }
+      aria-expanded={open}
+      onClick={() => {
+        if (open) setOpen(false);
+        else if (phone) showOverview();
+        else {
+          setOpen(true);
+          if (group === -1) setOverview(true);
+        }
+      }}
+    >
+      <span>{activityLabel ? "Activity" : "Overview"}</span>
+      <PanelRight className="size-4" />
+    </VisualButton>
+  );
   return (
     <LiveContext.Provider
       value={{ projects: active, now, rows, threadId, direct, onProject, onChat, onDecision, onScope: showScope, tags }}
@@ -265,83 +331,104 @@ export function ChatActivity({
         data-visual-chat={threadId}
         data-guide-role={direct ? "lead" : "cos"}
       >
-        <div className="isolate flex min-h-0 min-w-0 flex-1 flex-col">
+        <div inert={phone && open && !!active.length} className="isolate flex min-h-0 min-w-0 flex-1 flex-col">
           {!!active.length && (
-            <div className="shrink-0 border-b px-2 py-1.5 text-xs" data-chat-updates="">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1">
-                <VisualButton
-                  type="button"
-                  data-toggle-activity=""
-                  title={open ? "Close side panel" : "Open overview"}
-                  className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1.5 font-medium hover:bg-muted"
-                  aria-expanded={open}
-                  onClick={() => {
-                    if (open) setOpen(false);
-                    else {
-                      setOpen(true);
-                      if (group === -1) setOverview(true);
-                    }
+            <div className={phone ? "shrink-0 border-b text-xs" : "shrink-0 border-b px-2 py-1.5 text-xs"} data-chat-updates="">
+              {phone ? (
+                <PhoneActivity
+                  rows={visible}
+                  name={name}
+                  leads={directory ? active.length : 0}
+                  toggle={toggle}
+                  collapsed={display.collapsed || direct || focus === current?.key}
+                  showLeads={() => {
+                    setPhoneOpen(true);
+                    setLeads(true);
                   }}
-                >
-                  <PanelRight size={14} />
-                  {open && !overview ? "Activity" : "Overview"}
-                </VisualButton>
-                {sections.map((label, i) => {
-                  const Icon = activityIcons[i];
-                  const count = visible.filter((r) => category(r) === i).length;
-                  if (!count && i !== group && i !== 1 && i !== 2) return null;
-                  return (
-                    <VisualButton
-                      type="button"
-                      key={label}
-                      aria-pressed={group === i}
-                      data-update-filter={i}
-                      onClick={() => choose(i === group ? -1 : i)}
-                      className={
-                        "inline-flex items-center gap-1 rounded-md px-1 py-1 hover:bg-muted aria-pressed:bg-muted " +
-                        (i === 0 ? "text-(--warning-text)" : "text-muted-foreground")
-                      }
-                    >
-                      {(i === 0 || i === 2 || i === 1) && <Icon size={13} />}
-                      {label} <span className={"rounded px-1 tabular-nums " + (count ? "bg-muted" : "opacity-70")}>{count}</span>
-                    </VisualButton>
-                  );
-                })}
-                <div className="ml-auto flex items-center gap-1 text-muted-foreground">
-                  {display.muted.length > 0 && (
-                    <VisualButton type="button" onClick={display.restore}>
-                      Restore
-                    </VisualButton>
-                  )}
-                  {width < 670 && <UsageShortcut inline />}
-                  <Guide
-                    compact={width - (open && wide ? constrain(railWidth.value ?? 350, 260, maxRail) : 0) < 1020}
-                    threadId={threadId}
-                    role={direct ? "lead" : "cos"}
-                  />
-                  {(visible.length > 0 || group !== -1) && (
-                    <VisualButton
-                      type="button"
-                      className="flex items-center gap-1"
-                      onClick={() => display.collapse(!display.collapsed)}
-                      aria-label={display.collapsed ? "Show updates" : "Hide updates"}
-                    >
-                      {display.collapsed ? (
-                        <>
-                          <ChevronDown size={13} />
-                          Show
-                        </>
-                      ) : (
-                        <>
-                          <EyeOff size={13} />
-                          Hide
-                        </>
+                  showGroup={showActivity}
+                />
+              ) : (
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1">
+                    {sections.map((label, i) => {
+                      const Icon = activityIcons[i];
+                      const count = visible.filter((r) => category(r) === i).length;
+                      if (!count && i !== group && i !== 1 && i !== 2) return null;
+                      return (
+                        <VisualButton
+                          type="button"
+                          key={label}
+                          aria-pressed={group === i}
+                          data-update-filter={i}
+                          onClick={() => choose(i === group ? -1 : i)}
+                          className={
+                            "inline-flex items-center gap-1 rounded-md px-1 py-1 hover:bg-muted aria-pressed:bg-muted " +
+                            (i === 0 ? "text-(--warning-text)" : "text-muted-foreground")
+                          }
+                        >
+                          {(i === 0 || i === 2 || i === 1) && <Icon size={13} />}
+                          {label} <span className={"rounded px-1 tabular-nums " + (count ? "bg-muted" : "opacity-70")}>{count}</span>
+                        </VisualButton>
+                      );
+                    })}
+                    <div className="ml-auto flex items-center gap-1 text-muted-foreground">
+                      {display.muted.length > 0 && (
+                        <VisualButton type="button" onClick={display.restore}>
+                          Restore
+                        </VisualButton>
                       )}
-                    </VisualButton>
-                  )}
+                      {width < 670 && <UsageShortcut inline />}
+                      <Guide
+                        compact={width - (open && wide ? constrain(railWidth.value ?? 350, 260, maxRail) : 0) < 1020}
+                        threadId={threadId}
+                        role={direct ? "lead" : "cos"}
+                      />
+                      {(visible.length > 0 || group !== -1) && (
+                        <VisualButton
+                          type="button"
+                          className="flex items-center gap-1"
+                          onClick={() => display.collapse(!display.collapsed)}
+                          aria-label={display.collapsed ? "Show updates" : "Hide updates"}
+                        >
+                          {display.collapsed ? (
+                            <>
+                              <ChevronDown size={13} />
+                              Show
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff size={13} />
+                              Hide
+                            </>
+                          )}
+                        </VisualButton>
+                      )}
+                    </div>
+                  </div>
+                  {toggle}
                 </div>
-              </div>
-              {pinned && group !== 1 && !display.collapsed && (
+              )}
+              {phone && current && focus === current.key && (
+                <div className="max-h-[36dvh] overflow-y-auto overscroll-contain px-2 pb-1" data-phone-detail="">
+                  <div className="sticky top-0 z-10 flex items-center justify-between bg-background">
+                    <VisualButton type="button" className="min-h-11 px-2" onClick={() => showActivity(group)}>
+                      {sections[group] ?? "All updates"}
+                    </VisualButton>
+                    <VisualButton type="button" className="inline-flex min-h-10 items-center gap-1 px-2" onClick={() => setFocus("")}>
+                      Back to chat <ChevronDown size={14} />
+                    </VisualButton>
+                  </div>
+                  <LiveCard
+                    key={current.key}
+                    row={current}
+                    hide={() => {
+                      display.hide(current.key);
+                      setFocus("");
+                    }}
+                  />
+                </div>
+              )}
+              {!phone && pinned && group !== 1 && !display.collapsed && (
                 <VisualButton
                   type="button"
                   data-pending-banner=""
@@ -356,14 +443,15 @@ export function ChatActivity({
                   <ChevronRight size={12} />
                 </VisualButton>
               )}
-              {!display.collapsed && group === -1 && focus === current?.key && current && !direct && (
+              {!phone && !display.collapsed && group === -1 && focus === current?.key && current && !direct && (
                 <div className="mx-auto flex max-w-[736px] justify-end">
                   <VisualButton type="button" className="flex gap-1 py-1 text-muted-foreground" onClick={() => setFocus("")}>
                     Back to chat <X size={12} />
                   </VisualButton>
                 </div>
               )}
-              {!display.collapsed &&
+              {!phone &&
+                !display.collapsed &&
                 !showArchive &&
                 current &&
                 (group !== -1 || (direct && current.kind !== "plan") || focus === current.key) && (
@@ -389,7 +477,7 @@ export function ChatActivity({
                   </SizedSection>
                 </div>
               )}
-              {group !== -1 && !matches.length && !display.collapsed && !showArchive && (
+              {!phone && group !== -1 && !matches.length && !display.collapsed && !showArchive && (
                 <VisualButton type="button" className="p-1.5 text-muted-foreground" onClick={() => choose(-1)}>
                   {group === 2
                     ? "No live run reported"
@@ -411,6 +499,13 @@ export function ChatActivity({
               style={wide ? { width: constrain(railWidth.value ?? 350, 260, maxRail) } : undefined}
               aria-label="Project activity"
               data-chat-rail=""
+              data-phone-panel={phone || undefined}
+              onKeyDown={(e) => {
+                if (phone && e.key === "Escape" && !(e.target as Element).closest("dialog, input, select, textarea")) {
+                  e.stopPropagation();
+                  setOpen(false);
+                }
+              }}
               className={
                 "flex min-h-0 flex-col overflow-hidden border-l bg-background text-xs " +
                 (wide ? "w-[350px] shrink-0" : "absolute inset-0 z-20")
@@ -418,11 +513,22 @@ export function ChatActivity({
             >
               <div className="flex shrink-0 items-center justify-between border-b px-3 py-2">
                 <div className="inline-flex min-w-0 gap-1 rounded-lg bg-muted/45 p-0.5">
+                  {phone && directory && (
+                    <VisualButton
+                      type="button"
+                      data-phone-leads=""
+                      className="rounded-md px-2 py-1.5 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+                      aria-pressed={!!directoryOpen}
+                      onClick={() => setLeads(true)}
+                    >
+                      Leads
+                    </VisualButton>
+                  )}
                   <VisualButton
                     type="button"
                     data-studio-home=""
                     className="rounded-md px-2 py-1.5 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
-                    aria-pressed={overview}
+                    aria-pressed={!directoryOpen && overview}
                     onClick={showOverview}
                   >
                     Overview
@@ -430,9 +536,10 @@ export function ChatActivity({
                   <VisualButton
                     type="button"
                     data-studio-list=""
-                    aria-pressed={!overview}
+                    aria-pressed={!directoryOpen && !overview}
                     className="rounded-md px-2 py-1.5 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
                     onClick={() => {
+                      if (phone) return showActivity(-1);
                       setOverview(false);
                       setGroup(-1);
                       setFocus("");
@@ -444,171 +551,191 @@ export function ChatActivity({
                 <VisualButton
                   type="button"
                   className="rounded-md p-2 hover:bg-muted"
+                  ref={closeButton}
                   aria-label="Close activity"
                   onClick={() => setOpen(false)}
                 >
                   <X size={15} />
                 </VisualButton>
               </div>
-              <div
-                ref={railList}
-                data-activity-list=""
-                tabIndex={0}
-                role="region"
-                aria-label="Activity list"
-                className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-2 overflow-y-auto overscroll-contain p-3"
-                style={{ scrollbarWidth: "thin" }}
-              >
-                {overview ? (
-                  <StudioOverview
-                    projects={active}
-                    rows={visible}
-                    now={now}
-                    name={name}
-                    show={inspect}
-                    filter={filter}
-                    setFilter={(slug) => {
-                      setFilter(slug);
-                      setFocus("");
-                      setGroup(-1);
-                    }}
-                    threadId={threadId}
-                    onProject={onProject}
-                    onChat={onChat}
-                    direct={direct}
-                    scope={showScope}
-                    tickets={(slug) => showScope(slug, true)}
-                    replay={playHistory}
-                    recording={recording}
-                    focus={focus}
-                  />
-                ) : (
-                  <>
-                    {group !== -1 && (
-                      <div className="flex items-center justify-between gap-1">
-                        <strong>
-                          {sections[group]} · {matches.length}
-                        </strong>
+              {directoryOpen ? (
+                directory(() => setOpen(false))
+              ) : (
+                <div
+                  ref={railList}
+                  data-activity-list=""
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Activity list"
+                  className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-2 overflow-y-auto overscroll-contain p-3"
+                  style={{ scrollbarWidth: "thin" }}
+                >
+                  {phone && overview && phoneReplies}
+                  {overview ? (
+                    <>
+                      <StudioOverview
+                        projects={active}
+                        rows={visible}
+                        now={now}
+                        name={name}
+                        show={inspect}
+                        filter={filter}
+                        setFilter={(slug) => {
+                          setFilter(slug);
+                          setFocus("");
+                          setGroup(-1);
+                        }}
+                        threadId={threadId}
+                        onProject={onProject}
+                        onChat={onChat}
+                        direct={direct}
+                        scope={showScope}
+                        tickets={(slug) => showScope(slug, true)}
+                        replay={playHistory}
+                        recording={recording}
+                        focus={focus}
+                      />
+                      {phone && (
+                        <div className="flex items-center justify-between border-t text-muted-foreground">
+                          <Guide threadId={threadId} role={direct ? "lead" : "cos"} />
+                          {!direct && (
+                            <VisualButton type="button" onClick={() => display.collapse(!display.collapsed)}>
+                              {display.collapsed ? "Show run bar" : "Hide run bar"}
+                            </VisualButton>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {phone && <PhoneFilter rows={visible} group={group} choose={choose} />}
+                      {!phone && group !== -1 && (
+                        <div className="flex items-center justify-between gap-1">
+                          <strong>
+                            {sections[group]} · {matches.length}
+                          </strong>
+                          <VisualButton
+                            type="button"
+                            className="text-muted-foreground"
+                            onClick={() => {
+                              setGroup(-1);
+                              setFocus("");
+                            }}
+                          >
+                            All updates
+                          </VisualButton>
+                        </div>
+                      )}
+                      {project && (phone || group !== -1) && showTools && (
                         <VisualButton
                           type="button"
-                          className="text-muted-foreground"
+                          className="py-1 text-left text-muted-foreground"
+                          aria-expanded={true}
                           onClick={() => {
-                            setGroup(-1);
-                            setFocus("");
+                            setTools(false);
+                            setScope(false);
+                            setTickets(false);
                           }}
                         >
-                          All updates
+                          Hide project tools
                         </VisualButton>
-                      </div>
-                    )}
-                    {project && group !== -1 && (tools || scope || tickets) && (
-                      <VisualButton
-                        type="button"
-                        className="py-1 text-left text-muted-foreground"
-                        aria-expanded={true}
-                        onClick={() => {
-                          setTools(false);
-                          setScope(false);
-                          setTickets(false);
-                        }}
-                      >
-                        Hide project tools
-                      </VisualButton>
-                    )}
-                    {project && (group === -1 || tools || scope || tickets) && (
-                      <>
-                        {!direct && (
-                          <select
-                            aria-label="Project"
-                            className="w-full min-w-0 rounded-md border bg-background p-2"
-                            value={project.slug}
-                            onChange={(e) => setSelected(e.target.value)}
-                          >
-                            {active.map((p) => (
-                              <option key={p.slug} value={p.slug}>
-                                {name(p.slug)}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        <VisualButton type="button" className="flex items-center gap-1 py-1" onClick={() => onProject?.(project.slug)}>
-                          Project summary <ChevronRight size={14} />
+                      )}
+                      {project && showTools && (
+                        <>
+                          {!direct && (
+                            <select
+                              aria-label="Project"
+                              className="w-full min-w-0 rounded-md border bg-background p-2"
+                              value={project.slug}
+                              onChange={(e) => setSelected(e.target.value)}
+                            >
+                              {active.map((p) => (
+                                <option key={p.slug} value={p.slug}>
+                                  {name(p.slug)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <VisualButton type="button" className="flex items-center gap-1 py-1" onClick={() => onProject?.(project.slug)}>
+                            Project summary <ChevronRight size={14} />
+                          </VisualButton>
+                          <VisualButton type="button" className={actionClass} aria-expanded={scope} onClick={() => setScope(!scope)}>
+                            <FlaskConical size={13} />
+                            Compare experiments {scope ? "−" : "+"}
+                          </VisualButton>
+                          {scope && (
+                            <SizedSection id="compare" label="experiment editor" limit="52vh">
+                              <Compare key={project.slug} slug={project.slug} threadId={threadId} />
+                            </SizedSection>
+                          )}
+                          <VisualButton type="button" className={actionClass} aria-expanded={tickets} onClick={() => setTickets(!tickets)}>
+                            Linear tickets {tickets ? "−" : "+"}
+                          </VisualButton>
+                          {tickets && (
+                            <SizedSection id="tickets" label="tickets">
+                              <Tickets key={project.slug} slug={project.slug} />
+                            </SizedSection>
+                          )}
+                        </>
+                      )}
+                      {project && !showTools && (
+                        <VisualButton
+                          type="button"
+                          className="flex items-center gap-1 py-1 text-muted-foreground"
+                          data-phone-tools={phone || undefined}
+                          aria-expanded={false}
+                          onClick={() => setTools(true)}
+                        >
+                          Project tools <ChevronDown size={13} />
                         </VisualButton>
-                        <VisualButton type="button" className={actionClass} aria-expanded={scope} onClick={() => setScope(!scope)}>
-                          <FlaskConical size={13} />
-                          Compare experiments {scope ? "−" : "+"}
+                      )}
+                      {!phone && group === -1 && <div className="mt-1 border-t pt-2 text-muted-foreground">All updates</div>}
+                      {recording && (group === 2 || group === -1) && (
+                        <VisualButton
+                          type="button"
+                          className={actionClass}
+                          onClick={() => {
+                            setFocus("replay");
+                            display.collapse(false);
+                            if (!wide) setOpen(false);
+                          }}
+                        >
+                          Recorded · {recording.name} · Replay
                         </VisualButton>
-                        {scope && (
-                          <SizedSection id="compare" label="experiment editor" limit="52vh">
-                            <Compare key={project.slug} slug={project.slug} threadId={threadId} />
-                          </SizedSection>
-                        )}
-                        <VisualButton type="button" className={actionClass} aria-expanded={tickets} onClick={() => setTickets(!tickets)}>
-                          Linear tickets {tickets ? "−" : "+"}
+                      )}
+                      {matches.map((r) => (
+                        <VisualButton
+                          type="button"
+                          key={r.key}
+                          data-inbox-row={r.kind}
+                          aria-pressed={r.key === (phone ? focus : current?.key)}
+                          className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border px-2.5 py-2 text-left hover:bg-muted/60 aria-pressed:bg-muted"
+                          onClick={() => {
+                            setFocus(r.key);
+                            setSelected(r.slug);
+                            if (!phone) display.collapse(false);
+                            if (!wide) setOpen(false);
+                          }}
+                        >
+                          <div className="flex min-w-0 gap-2">
+                            <b className={r.priority < 2 ? "shrink-0 text-(--warning-text)" : "shrink-0"}>{r.label}</b>
+                            <span className="truncate text-muted-foreground" style={{ color: colors.get(r.slug) }}>
+                              {name(r.slug)}
+                            </span>
+                          </div>
+                          <span className="line-clamp-2 [overflow-wrap:anywhere]">{r.detail}</span>
                         </VisualButton>
-                        {tickets && (
-                          <SizedSection id="tickets" label="tickets">
-                            <Tickets key={project.slug} slug={project.slug} />
-                          </SizedSection>
-                        )}
-                      </>
-                    )}
-                    {project && group !== -1 && !tools && !scope && !tickets && (
-                      <VisualButton
-                        type="button"
-                        className="flex items-center gap-1 py-1 text-muted-foreground"
-                        aria-expanded={false}
-                        onClick={() => setTools(true)}
-                      >
-                        Project tools <ChevronDown size={13} />
-                      </VisualButton>
-                    )}
-                    {group === -1 && <div className="mt-1 border-t pt-2 text-muted-foreground">All updates</div>}
-                    {recording && (group === 2 || group === -1) && (
-                      <VisualButton
-                        type="button"
-                        className={actionClass}
-                        onClick={() => {
-                          setFocus("replay");
-                          display.collapse(false);
-                          if (!wide) setOpen(false);
-                        }}
-                      >
-                        Recorded · {recording.name} · Replay
-                      </VisualButton>
-                    )}
-                    {matches.map((r) => (
-                      <VisualButton
-                        type="button"
-                        key={r.key}
-                        data-inbox-row={r.kind}
-                        aria-pressed={r.key === current?.key}
-                        className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border px-2.5 py-2 text-left hover:bg-muted/60 aria-pressed:bg-muted"
-                        onClick={() => {
-                          setFocus(r.key);
-                          setSelected(r.slug);
-                          display.collapse(false);
-                          if (!wide) setOpen(false);
-                        }}
-                      >
-                        <div className="flex min-w-0 gap-2">
-                          <b className={r.priority < 2 ? "shrink-0 text-(--warning-text)" : "shrink-0"}>{r.label}</b>
-                          <span className="truncate text-muted-foreground" style={{ color: colors.get(r.slug) }}>
-                            {name(r.slug)}
-                          </span>
-                        </div>
-                        <span className="line-clamp-2 [overflow-wrap:anywhere]">{r.detail}</span>
-                      </VisualButton>
-                    ))}
-                    {!matches.length && <span className="text-muted-foreground">No current updates.</span>}
-                    {display.muted.length > 0 && (
-                      <VisualButton type="button" className={actionClass} onClick={display.restore}>
-                        Restore hidden updates
-                      </VisualButton>
-                    )}
-                  </>
-                )}
-              </div>
+                      ))}
+                      {!matches.length && <span className="text-muted-foreground">No current updates.</span>}
+                      {display.muted.length > 0 && (
+                        <VisualButton type="button" className={actionClass} onClick={display.restore}>
+                          Restore hidden updates
+                        </VisualButton>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </aside>
           </>
         )}
