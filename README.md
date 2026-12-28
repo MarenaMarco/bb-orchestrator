@@ -2,13 +2,19 @@
 
 **Follow your leads without leaving chat.** BB Live is an independent preview of [Alex Kim’s BB Orchestrator](https://github.com/alexk-17/bb-orchestrator). It runs inside [bb](https://getbb.app) and keeps the native composer, model picker, effort and usage controls.
 
-[Install Preview 2](#install) · [Try the workflow](#try-the-workflow) · [Runner guide](orchestrator/docs/runner-progress.md) · [Upstream project](https://github.com/alexk-17/bb-orchestrator)
+[Install Preview 3](#install) · [Try the workflow](#try-the-workflow) · [Runner guide](orchestrator/docs/runner-progress.md) · [Upstream project](https://github.com/alexk-17/bb-orchestrator)
 
 ![BB Live overview with seven example projects, two unanswered requests, a run at 64% and pull request checks beside chat](orchestrator/docs/bb-live-overview.png)
 
 *Example workspace with sample conversations and run data.*
 
-## What’s new in Preview 2
+## What’s new in Preview 3
+
+**Fewer unnecessary requests after failed Claude Code compactions.** When a provider request failed during context compaction, Orchestrator could send the same recovery instructions over and over. BB Live now waits for Claude Code to confirm compaction and checks that the agent is still working. A second update requires intervening work in that thread.
+
+The fix is automatic. It preserves chat history and leaves account selection, normal inbox notifications and manual retries unchanged. See [How recovery works and how to test it](orchestrator/docs/claude-compaction.md).
+
+### Desktop features from Preview 2
 
 - **Start in chat on Mac.** A new BB desktop window opens the Chief of Staff conversation. Direct links still open their intended thread. Switching back to an existing window keeps your place.
 - **One sidebar.** On desktop with room for the lead directory, Orchestrator shows its own navigation. Choose **BB Home** to return to BB’s standard navigation. Browser and compact layouts retain the host controls.
@@ -21,10 +27,10 @@
 On a fresh bb server with Git and bb 0.49 or newer, run this command. It pins the preview to a specific Git tag.
 
 ```sh
-bb plugin install git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-2 --subdirectory orchestrator
+bb plugin install git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-3 --subdirectory orchestrator
 ```
 
-Review the resolved source and commit before confirming. Plugins run with full trust. Run `bb plugin list` to check that `orchestrator` is running at `2.1.6-bblive.2`. Open **Orchestrator → Chat**. On an empty server, follow [Getting started](#getting-started) to set up a provider and your first project.
+Review the resolved source and commit before confirming. Plugins run with full trust. Run `bb plugin list` to check that `orchestrator` is running at `2.1.6-bblive.3`. Open **Orchestrator → Chat**. On an empty server, follow [Getting started](#getting-started) to set up a provider and your first project.
 
 **This is a working plugin.** Messages, approvals and retries can start real work. Editing an experiment only prepares a draft. To end an isolated trial, stop the test server and return to your original one.
 
@@ -32,7 +38,7 @@ Review the resolved source and commit before confirming. Plugins run with full t
 <summary>Alternative installation through the BB Live marketplace</summary>
 
 ```sh
-bb marketplace add git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-2
+bb marketplace add git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-3
 bb plugin install orchestrator@bb-live
 ```
 
@@ -94,7 +100,7 @@ matter), see the usage guide: [orchestrator/USAGE.md](orchestrator/USAGE.md).
 
 ## Settings
 
-**Context:** the plugin never clears an agent's context. Claude Code's auto-compaction handles it. Under **Session management** you can set the context window each role's Claude Code session plans around (below). The plugin's own idle compaction (`cosCompactTokens`) is off by default.
+**Context management.** Claude Code handles automatic compaction. BB Live [limits automatic recovery messages](orchestrator/docs/claude-compaction.md) and never clears an agent’s context. Under **Session management** you can set the context window each role's Claude Code session plans around (below). The plugin's own idle compaction (`cosCompactTokens`) is off by default.
 
 **Sections:** bb lists a plugin's settings in one flat list, so this plugin orders them in groups and starts each label with its group: General, Folders, Session management, Starting agents, Mail and inbox, Host alarms, Notifications, Retention, Pull requests, Linear, Memory and dreams, Cloud, Game Boy. The setting keys did not change, so saved values and `bb plugin config orchestrator set <key>` work as before.
 
