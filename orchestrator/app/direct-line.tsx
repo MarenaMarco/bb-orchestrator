@@ -1,6 +1,8 @@
 import { useDetailQuery } from "./detail-query.ts";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type { z } from "zod";
+import { directReply } from "./next-reply.ts";
+import { TrackedReply } from "./reply-suggestions.tsx";
 import { awaitingReply } from "./lead-progress.ts";
 import { Markdown, ThreadChat } from "@get-bb/plugin-sdk/app";
 import { WRITES, rpcContract, type Projects, type directSeenBody, type resendBody } from "../contract.ts";
@@ -637,6 +639,7 @@ export function Composer({ project, now, cos, busy, refetchAll, onFocus, compact
   // compact (the detail): the quiet line shows once typed in, or while a message needs a Resend; the
   // follow-up switch once there is a draft to follow up with
   const pendingReplies = awaitingReply(project.direct);
+  const reply = !task && !unavailable && !draft && !busy && !sent && !pendingReplies.length ? directReply(project.direct) : undefined;
   const quiet = !compact || !!text || !!images.length || !!states?.dead.length;
   const following = !!followUp && (!compact || !!text || !!images.length);
   const why = refused.get(key) ?? null;
@@ -708,6 +711,13 @@ export function Composer({ project, now, cos, busy, refetchAll, onFocus, compact
         </>
       }
     >
+      {reply && !uploading && (
+        <TrackedReply key={slug} slug={slug} line={reply} insert={(value) => {
+          if (drafts.has(key) || staging.has(key)) return;
+          update(value);
+          box.current?.focus();
+        }} />
+      )}
       {pendingReplies.length > 0 && !task ? (
         <details data-awaiting-reply="" className="min-w-0 text-xs text-muted-foreground">
           <summary className="cursor-pointer truncate">Awaiting reply ({pendingReplies.length}) · {pendingReplies[0]!.text || "Attachment"}</summary>

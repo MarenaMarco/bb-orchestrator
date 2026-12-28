@@ -279,7 +279,6 @@ const settle = async (ms = 20) => {
 const { ProjectPins } = await importTsx<typeof import("../app/pins.tsx")>("app/pins.tsx");
 const { PathwaysSection } = await importTsx<typeof import("../app/pathways.tsx")>("app/pathways.tsx");
 const { DeliverableIndexProvider } = await importTsx<typeof import("../app/deliverable-prefetch.tsx")>("app/deliverable-prefetch.tsx");
-const { CosReplies } = await importTsx<typeof import("../app/cos-replies.tsx")>("app/cos-replies.tsx");
 const { useDetailQuery } = await import("../app/detail-query.ts");
 const { useFreshRead } = await import("../app/fresh-read.ts");
 const { pageVisibility } = await import("../app/deliverable-reads.ts");
@@ -382,9 +381,9 @@ test("useFreshRead + useDetailQuery (alerts MorePages and AlertPane) with a noti
   assert.deepEqual([...requests].sort(), ["feed", "feedThread"], "focus after hidden notice must refresh each once, not again after 800ms debounce");
 });
 
-test("mounting sibling detail views in a hidden window requests no detail", async (t) => {
+test("mounting a tracked mail read in a hidden window requests no detail", async (t) => {
   resetEnv(true);
-  const m = mount(() => CosReplies({ agents: [], refetchAll: () => {} }));
+  const m = mount(() => useDetailQuery({ contract: rpcContract, method: "cosLine", input: { before: null } }));
   t.after(() => m.unmount());
   await settle();
   assert.deepEqual(requests, []);

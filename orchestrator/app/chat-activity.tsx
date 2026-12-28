@@ -1,3 +1,4 @@
+import { ReplySuggestions } from "./reply-suggestions.tsx";
 import { useCoarsePhone } from "./phone.ts";
 import { PhoneActivity, PhoneFilter } from "./phone-activity.tsx";
 import { StudioOverview, activityIcons } from "./studio-overview.tsx";
@@ -111,7 +112,7 @@ export function ChatActivity({
   width,
   threadId,
   directory,
-  phoneReplies,
+  voice,
   direct = false,
 }: ChatProjects & {
   children: ReactNode;
@@ -119,7 +120,7 @@ export function ChatActivity({
   threadId: string;
   direct?: boolean;
   directory?: (close: () => void) => ReactNode;
-  phoneReplies?: ReactNode;
+  voice?: ReactNode;
 }) {
   const { projectNames } = useIdentity();
   const root = useRef<HTMLDivElement>(null);
@@ -174,7 +175,7 @@ export function ChatActivity({
   const [tools, setTools] = useState(false);
   const [tickets, setTickets] = useState(false);
   const display = useDisplay(threadId);
-  const { lines, pending } = useRecentChat(threadId, direct ? (projects[0]?.slug ?? "") : "", projects);
+  const { lines, pending, reply } = useRecentChat(threadId, direct ? (projects[0]?.slug ?? "") : "", projects);
   const now = useMinute();
   const active = useMemo(() => projects.filter((p) => p.lead && p.archivedAt == null), [projects]);
   const tags = useMemo(() => {
@@ -377,6 +378,7 @@ export function ChatActivity({
                           Restore
                         </VisualButton>
                       )}
+                      {voice}
                       {width < 670 && <UsageShortcut inline />}
                       <Guide
                         compact={width - (open && wide ? constrain(railWidth.value ?? 350, 260, maxRail) : 0) < 1020}
@@ -490,6 +492,7 @@ export function ChatActivity({
             </div>
           )}
           <PoolErrors root={root} />
+          <ReplySuggestions key={threadId} root={root} threadId={threadId} line={reply} />
           {children}
         </div>
         {open && !!active.length && (
@@ -570,7 +573,7 @@ export function ChatActivity({
                   className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-2 overflow-y-auto overscroll-contain p-3"
                   style={{ scrollbarWidth: "thin" }}
                 >
-                  {phone && overview && phoneReplies}
+                  {phone && overview && voice}
                   {overview ? (
                     <>
                       <StudioOverview

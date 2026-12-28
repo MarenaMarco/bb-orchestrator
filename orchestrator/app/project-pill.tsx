@@ -1,5 +1,4 @@
 import { SizedSection } from "./panel-resize.tsx";
-import { createContext, useContext } from "react";
 import { GitPullRequest } from "lucide-react";
 import { UrlLink } from "@get-bb/plugin-sdk/app";
 import { VisualButton } from "./ui/visual-button.tsx";
@@ -7,9 +6,7 @@ import type { Projects } from "../contract.ts";
 import { projectDisplayName, useIdentity } from "./identity.ts";
 import { sectionColor } from "./accent.ts";
 import { pullLabel } from "./project-links.ts";
-import { projectMatcher } from "./visual-updates.ts";
 
-export const ReplyProjects = createContext<{ projects?: Projects; onProject?: (slug: string) => void }>({});
 export const projectColor = (p: Projects[number]) => sectionColor(p.slug, p.monType);
 export const tinted = (color: string, mix = 12) => "color-mix(in srgb, " + color + " " + mix + "%, transparent)";
 
@@ -57,27 +54,6 @@ export function ProjectPill({
         </span>
       )}
     </VisualButton>
-  );
-}
-
-export function ReplyTags({ text, compact = false }: { text: string; compact?: boolean }) {
-  const { projects, onProject } = useContext(ReplyProjects);
-  const { projectNames } = useIdentity();
-  if (!projects) return null;
-  const list = projects.filter((p) => p.lead && p.archivedAt == null).map((p) => ({ ...p, name: projectDisplayName(p, projectNames) }));
-  const slugs = projectMatcher(list)(text, true);
-  if (!slugs.length) return null;
-  return (
-    <span className={"flex min-w-0 gap-1 " + (compact ? "max-w-[44%]" : "flex-wrap")}>
-      {slugs.slice(0, compact ? 1 : slugs.length).map((slug) => (
-        <ProjectPill
-          key={slug}
-          project={list.find((p) => p.slug === slug)!}
-          compact={compact}
-          select={onProject ? () => onProject(slug) : undefined}
-        />
-      ))}
-    </span>
   );
 }
 

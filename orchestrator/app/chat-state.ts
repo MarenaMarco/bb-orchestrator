@@ -51,9 +51,13 @@ export function useRecentChat(threadId: string, slug: string, projects: Projects
   const pending = [...cache.entries()]
     .filter(([id]) => id === threadId || (!slug && projects.some((p) => p.lead?.threadId === id)))
     .flatMap(([, x]) => x.requests.map((w) => w.row));
-  const sending = useComposers().some((c) => c.scope.kind === "thread" && c.scope.threadId === threadId && c.isSubmitting);
+  const composers = useComposers().filter((c) => c.scope.kind === "thread" && c.scope.threadId === threadId);
+  const sending = composers.some((c) => c.isSubmitting);
+  const running = composers.some((c) => c.isRunning);
+  const [reply, setReply] = useState<ChatLine>();
   const [view, setView] = useState<{ id: string; lines: ChatLine[] }>();
   useEffect(() => {
+    setReply(undefined);
     if (!visible || sending) return;
     const ctrl = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -67,6 +71,7 @@ export function useRecentChat(threadId: string, slug: string, projects: Projects
           const lines = page.rows.filter((r) => r.kind === "conversation");
           remember(threadId, slug, lines);
           setView({ id: threadId, lines });
+          if (!running) setReply(lines.at(-1));
         }
       } catch {
         /* Project and direct-message records are still available on older BB hosts. */
@@ -97,8 +102,8 @@ export function useRecentChat(threadId: string, slug: string, projects: Projects
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [threadId, slug, visible, sending, threads]);
-  return { lines: view?.id === threadId ? view.lines : [], pending };
+  }, [threadId, slug, visible, sending, running, threads]);
+  return { lines: view?.id === threadId ? view.lines : [], pending, reply: view?.id === threadId && visible && !sending && !running ? reply : undefined };
 }
 
 // Store only dismissal fingerprints, never project names or conversation text.

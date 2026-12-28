@@ -838,7 +838,7 @@ function OrchestratorPanel({ subPath: requested }: PluginNavPanelProps) {
           />
         );
       case "chat":
-        return <CosChat width={width} items={items} onDecision={review} onChat={slug=>to({ view:"chat", path:[slug], params:{} })} cos={chatNav.data?.cos} projects={projects.data} onProject={summary} agents={board.data?.agents} refetchAll={refetchAll} />;
+        return <CosChat width={width} items={items} onDecision={review} onChat={slug=>to({ view:"chat", path:[slug], params:{} })} cos={chatNav.data?.cos} projects={projects.data} onProject={summary} />;
       case "projects": {
         const needsProject = route.params.project ?? null;
         const withProject = (params: Record<string, string>) =>

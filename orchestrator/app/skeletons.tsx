@@ -745,31 +745,3 @@ export function AlertRowsSkeleton({
     </div>
   );
 }
-
-export function CosReplyRowsSkeleton({
-  delayMs = SKELETON_MOTION.delayMs,
-  phone = false,
-}: {
-  delayMs?: number;
-  phone?: boolean;
-}) {
-  const { show } = useSkeletonDelay(true, delayMs);
-  const live = pickSkeletonSheenIndices(2, phone);
-  return (
-    <div
-      role="status"
-      aria-busy="true"
-      data-skeleton-group={show ? "" : undefined}
-      data-skeleton-waiting={show ? undefined : ""}
-      className="flex flex-col gap-2 py-1"
-    >
-      <span className="sr-only">Loading earlier messages…</span>
-      {[0, 1].map((i) => (
-        <ShimmerBox key={i} live={live.has(i)} className="flex flex-col gap-1 rounded-md">
-          <Bone className="h-3 w-28" />
-          <Bone className="h-8 w-4/5 rounded-lg" />
-        </ShimmerBox>
-      ))}
-    </div>
-  );
-}

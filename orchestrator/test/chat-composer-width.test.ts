@@ -27,13 +27,15 @@ test("bb's composer on the Chat tab is capped at the transcript's 760px column a
   assert.doesNotMatch("{ width: 760px; margin-inline: auto; }", DECLS);
 });
 
-test("the Chat tab is bb's own chat with the CoS, with tracked replies collapsible and no sub-tabs", () => {
+test("the Chat tab is bb's own chat with the CoS, without a duplicate reply strip or sub-tabs", () => {
   const app = src("app.tsx");
   assert.match(app, /case "chat":\s*return <CosChat [^>]*width=\{width\}/);
   const chat = src("app/cos-chat.tsx");
   assert.match(chat, /<ThreadChat threadId=\{cos\.threadId\} variant=\{width >= 720 \? "full" : "compact"\}/, "bb's chat with its composer");
-  assert.match(chat, /<CosReplies /);
+  assert.match(chat, /<LeadStrip /);
+  assert.match(chat, /<VoiceMic /);
+  assert.doesNotMatch(chat + src("app/chat-activity.tsx"), /CosReplies|phoneReplies|data-cos-replies|\bcosLine\b/);
   assert.doesNotMatch(chat, /role="tablist"|data-chat-tab/, "no sub-tabs");
   assert.doesNotMatch(chat, /<CosComposer /, "one input: bb's own");
-  for (const f of ["app.tsx", "app/direct-line.tsx", "app/pathways.tsx", "app/desktop-projects.tsx", "app/cos-chat.tsx", "app/cos-replies.tsx"]) assert.deepEqual(composerRules(src(f)), [], f);
+  for (const f of ["app.tsx", "app/direct-line.tsx", "app/pathways.tsx", "app/desktop-projects.tsx", "app/cos-chat.tsx"]) assert.deepEqual(composerRules(src(f)), [], f);
 });

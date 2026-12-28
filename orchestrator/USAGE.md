@@ -27,7 +27,7 @@ In Chat, tell the CoS to use `orch_new_project` with the slug, title, goal, repo
 1. **The work:**
    - **Projects** shows active project cards alongside the **Needs a word** rail and **Also in motion**. Its number matches the Orchestrator icon and counts asks waiting on you. A dot means an unread lead note when no ask is waiting.
    - **Delivered** lists proofs to review, then past deliveries and their files. Search or filter by project. Scoping proofs stay on their project's card in Projects while in review.
-   - **Chat** opens your conversation with the Chief of Staff, including tracked CoS replies.
+   - **Chat** opens your conversation with the Chief of Staff. Suggestions in an empty composer can be dismissed or added as editable drafts. Only sending a message submits it.
 2. **Watch:**
    - **Alerts** shows host alarms from the Steward and escalated dead letters. **Mark all read** marks alerts read.
    - **Reviews** lists open PRs and the review request to copy. **Multiplayer** (team boards) and **CodeRabbit** appear underneath once in use.
@@ -40,7 +40,7 @@ Optional **Add-ons** (**Cloud** and **Game Boy**) stay out of the sidebar until 
 
 ### What moved
 
-- **Feed** is gone. Use **Projects** for asks and lead messages, **Delivered** for proofs, **Chat** for the CoS and tracked CoS replies, and **Alerts** for Steward and host alarms.
+- **Feed** is gone. Use **Projects** for asks and lead messages, **Delivered** for proofs, **Chat** for the CoS, and **Alerts** for Steward and host alarms.
 - **Needs you** lives in **Projects** inside the **Needs a word** rail, with **All**, **Merge**, and **Review** filters grouped by project. Old card links and **Shift+N** take you to Projects.
 - **Rules**, **Wake rules**, and **Profiles** now live together as sections in **Settings**, alongside **Add-ons**.
 - **Set up Multiplayer** and **Set up CodeRabbit** moved out of the sidebar into **Settings → Add-ons** and the add-on sections below.
