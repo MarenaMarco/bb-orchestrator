@@ -283,6 +283,42 @@ test("Claude confirms split pairs, persists the per-thread guard and re-arms onl
   }
 });
 
+test("Claude recovery in one thread does not suppress or re-arm another thread", async () => {
+  const root = mkdtempSync(join(scratch, "claude-isolation-"));
+  const file = join(root, "data.db");
+  const raw = new DatabaseSync(file);
+  const pre = new Engine(raw as never, { now: Date.now, deliver: async () => ({ delivery: "sent" as const }), mirror: () => {}, changed: () => {}, log: () => {} }, { batchInbox: true });
+  const a = "T-first";
+  const b = "T-second";
+  pre.register(a, "lead", "cedar");
+  pre.register(b, "lead", "maple");
+  pre.setCompactCursor(a, 10);
+  pre.setCompactCursor(b, 10);
+  pre.setClaudeRecoveryBoundary(a, 10);
+  const byThread = new Map<string, MockEvent[]>([
+    [a, [{ seq: 12, type: "thread/compacted" }]],
+    [b, [
+      { seq: 11, type: "item/completed", data: { item: { type: "agentMessage", text: "Tests passed." } } },
+      { seq: 12, type: "thread/compacted" },
+    ]],
+  ]);
+  const threadState = new Map([a, b].map((id) => [id, { providerId: "claude-code", status: "active" }]));
+  const h = await bootPlugin({ root, raw, file, byThread, threadState });
+  try {
+    for (const id of [b, a]) {
+      await h.emit("experimental_thread.events", { thread: { id }, sequence: 12 });
+    }
+    assert.deepEqual(h.sends.map((r) => r.threadId), [b]);
+    assert.equal(pre.claudeRecoveryBoundary(a), 10);
+    assert.equal(pre.claudeRecoveryBoundary(b), 12);
+    assert.equal(pre.compactCursor(a), 12);
+    assert.equal(pre.compactCursor(b), 12);
+  } finally {
+    h.dispose();
+    raw.close();
+  }
+});
+
 test("mid-turn compaction pushes immediately on experimental_thread.events, selectively falls back on steer error, logs observably, and deduplicates split pairs and ISO timestamps", async () => {
   const root = mkdtempSync(join(scratch, "mid-turn-"));
   const file = join(root, "data.db");
