@@ -22,7 +22,7 @@ In Chat, tell the CoS to use `orch_new_project` with the slug, title, goal, repo
 
 ## Where to work
 
-A new BB Live desktop window opens **Chat** with the Chief of Staff. Direct links keep their destination. Open **Projects** for setup. On a new installation it shows **Start here** to walk you through setup. The sidebar has eight entries in three fixed groups, each with its own icon:
+**Projects** is where the page opens when you visit the Orchestrator root in a browser. On a new installation, choose **Start here** for setup. A new BB desktop window on Mac opens **Chat** with the Chief of Staff. Direct links keep their destination. The sidebar has eight entries in three fixed groups, each with its own icon:
 
 1. **The work:**
    - **Projects** shows active project cards alongside the **Needs a word** rail and **Also in motion**. Its number matches the Orchestrator icon and counts asks waiting on you. A dot means an unread lead note when no ask is waiting.

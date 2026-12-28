@@ -79,6 +79,7 @@ BB Live previews use `bb-live-preview-*` tags. The inherited `orchestrator-v*` t
 
 - bb 0.49 or newer for the Orchestrator and codex-lb, 0.39 or newer for Usage Meter.
 - `git` on the machine running the bb server (bb clones and builds the plugin on install).
+- The Steward reads memory and CPU statistics from Linux `/proc` on the server. A Mac or iPhone can connect to a Linux server. Running the server itself on macOS leaves these host metrics unavailable.
 - A signed-in agent provider on the execution host. The Orchestrator defaults to Claude Code and lets you configure a provider for each role.
 
 ## Repository contents
@@ -99,7 +100,7 @@ BB Live previews use `bb-live-preview-*` tags. The inherited `orchestrator-v*` t
 
 ## Getting started
 
-1. Open **Orchestrator** in bb's navigation. Start the Chief of Staff (CoS) and the Steward from Home's **Start here**
+1. Open **Orchestrator** in bb's navigation. Start the Chief of Staff (CoS) and the Steward from **Projects → Start here**
    or **Projects → Standing agents**. Run `bb orchestrator setup sidebar` to show role metadata and pin both agents.
 2. In **Chat**, ask the CoS to create a project with a slug, title, goal, Git repo path on the bb server, and mode. Use
    **How it works → Starter prompts** for examples. Choose **active** for the ordinary workflow or **scoping** to
@@ -107,8 +108,7 @@ BB Live previews use `bb-live-preview-*` tags. The inherited `orchestrator-v*` t
 3. Check that the project appears in **Projects**, then select **Start lead** when ready. Follow **How it works →
    Verify setup** to check the CoS and Steward can exchange messages.
 
-For day-to-day use (answering cards, reviewing deliverables, messaging a lead, standing rules and the settings that
-matter), see the usage guide: [orchestrator/USAGE.md](orchestrator/USAGE.md).
+See the [usage guide](orchestrator/USAGE.md) for answering cards, reviewing deliverables, messaging leads and setting standing rules.
 
 ## Settings
 
