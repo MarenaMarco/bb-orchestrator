@@ -2,13 +2,25 @@
 
 **Follow your leads without leaving chat.** BB Live is an independent preview of [Alex Kim’s BB Orchestrator](https://github.com/alexk-17/bb-orchestrator). It runs inside [bb](https://getbb.app) and keeps the native composer, model picker, effort and usage controls.
 
-[Install Preview 3](#install) · [Try the workflow](#try-the-workflow) · [Runner guide](orchestrator/docs/runner-progress.md) · [Upstream project](https://github.com/alexk-17/bb-orchestrator)
+[Install Preview 4](#install) · [iPhone and replies](#whats-new-in-preview-4) · [Try the workflow](#try-the-workflow) · [Runner guide](orchestrator/docs/runner-progress.md) · [Upstream project](https://github.com/alexk-17/bb-orchestrator)
 
 ![BB Live overview with seven example projects, two unanswered requests, a run at 64% and pull request checks beside chat](orchestrator/docs/bb-live-overview.png)
 
 *Example workspace with sample conversations and run data.*
 
-## What’s new in Preview 3
+## What's new in Preview 4
+
+**Draft the next message in place.** After the Chief of Staff or a lead replies, an empty composer can suggest a follow-up. When BB recognizes two to four alternatives, it offers a choice instead. A star marks the agent’s recommendation when the message identifies one. Select a suggestion to edit it, or dismiss it with **×**. Only sending the draft starts a new turn.
+
+**Check progress on iPhone.** Tap **Leads** on the left for project summaries and direct chats. Tap **Overview** on the right for runs, blockers and outstanding requests. Close the panel to return to the conversation. Desktop uses the same right-hand control. The separate CoS replies strip is gone.
+
+| Suggested question | Decision with a recommendation | Live progress |
+| --- | --- | --- |
+| ![A question about experiment cost in the empty composer](orchestrator/docs/bb-live-iphone-reply.png) | ![Three choices with One retry starred](orchestrator/docs/bb-live-iphone-choices.png) | ![Overview with 640 of 1,000 cases processed and two blockers](orchestrator/docs/bb-live-iphone-overview.png) |
+
+[Explore the phone controls and reply examples](orchestrator/docs/phone-and-replies.md). Screenshots use sample data in BB with an emulated iPhone viewport. Suggestions use local rules and make no additional model calls.
+
+### Recovery improvements from Preview 3
 
 **Fewer unnecessary requests after failed Claude Code compactions.** When a provider request failed during context compaction, Orchestrator could send the same recovery instructions over and over. BB Live now waits for Claude Code to confirm compaction and checks that the agent is still working. A second update requires intervening work in that thread.
 
@@ -27,10 +39,10 @@ The fix is automatic. It preserves chat history and leaves account selection, no
 On a fresh bb server with Git and bb 0.49 or newer, run this command. It pins the preview to a specific Git tag.
 
 ```sh
-bb plugin install git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-3 --subdirectory orchestrator
+bb plugin install git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-4 --subdirectory orchestrator
 ```
 
-Review the resolved source and commit before confirming. Plugins run with full trust. Run `bb plugin list` to check that `orchestrator` is running at `2.1.6-bblive.3`. Open **Orchestrator → Chat**. On an empty server, follow [Getting started](#getting-started) to set up a provider and your first project.
+Review the resolved source and commit before confirming. Plugins run with full trust. Run `bb plugin list` to check that `orchestrator` is running at `2.1.6-bblive.4`. Open **Orchestrator → Chat**. On an empty server, follow [Getting started](#getting-started) to set up a provider and your first project.
 
 **This is a working plugin.** Messages, approvals and retries can start real work. Editing an experiment only prepares a draft. To end an isolated trial, stop the test server and return to your original one.
 
@@ -38,7 +50,7 @@ Review the resolved source and commit before confirming. Plugins run with full t
 <summary>Alternative installation through the BB Live marketplace</summary>
 
 ```sh
-bb marketplace add git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-3
+bb marketplace add git:https://github.com/MarenaMarco/bb-orchestrator.git@bb-live-preview-4
 bb plugin install orchestrator@bb-live
 ```
 

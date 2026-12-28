@@ -22,7 +22,7 @@ In Chat, tell the CoS to use `orch_new_project` with the slug, title, goal, repo
 
 ## Where to work
 
-**Projects** is where the page opens. On a new installation it shows **Start here** to walk you through setup. The sidebar has eight entries in three fixed groups, each with its own icon:
+A new BB Live desktop window opens **Chat** with the Chief of Staff. Direct links keep their destination. Open **Projects** for setup. On a new installation it shows **Start here** to walk you through setup. The sidebar has eight entries in three fixed groups, each with its own icon:
 
 1. **The work:**
    - **Projects** shows active project cards alongside the **Needs a word** rail and **Also in motion**. Its number matches the Orchestrator icon and counts asks waiting on you. A dot means an unread lead note when no ask is waiting.
@@ -37,6 +37,14 @@ In Chat, tell the CoS to use `orch_new_project` with the slug, title, goal, repo
    - **How it works** opens this guide.
 
 Optional **Add-ons** (**Cloud** and **Game Boy**) stay out of the sidebar until turned on in bb's plugin settings. On desktop, **Open beside** opens a second pane (or drag a navigation item onto a pane), and the collapsed icon rail shows every entry directly. On a phone, the bottom bar holds **Projects**, **Delivered**, **Chat**, and **More**, and **More** opens the same groups starting with **Alerts**.
+
+### Chat on a phone
+
+Tap **Leads** to find a project. The name opens its summary and the speech bubble opens its lead chat. The alert and clock counts take you to items that need attention and requests that are still waiting. Tap a running job to inspect its progress. **Overview** on the right opens the project panel. Use **Activity** to filter the list and **×** to return to chat.
+
+### Draft a reply
+
+After an agent finishes, select a suggested question or choose a short option. A star marks a recommendation from the agent. Review the draft before sending. Selecting a suggestion never starts a run or grants approval. Typing your own text or attaching a file hides the suggestion. Use **×** to dismiss it for that reply. BB derives these English drafts locally from the latest answer. If it cannot identify every option, check the original message.
 
 ### What moved
 

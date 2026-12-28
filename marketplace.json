@@ -8,7 +8,7 @@
     {
       "id": "orchestrator",
       "displayName": "BB Live · Orchestrator",
-      "description": "Check lead progress, review decisions and compare experiments alongside your BB conversation. Shares the upstream orchestrator plugin ID.",
+      "description": "Track runs, check blockers and draft replies in native BB chat on desktop and iPhone. Shares the upstream orchestrator plugin ID.",
       "icon": {
         "url": "./icons/orchestrator.svg"
       },
@@ -25,12 +25,14 @@
         "git": {
           "url": "https://github.com/MarenaMarco/bb-orchestrator.git",
           "subdir": "orchestrator",
-          "ref": "bb-live-preview-3"
+          "ref": "bb-live-preview-4"
         }
       },
       "screenshots": [
-        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-3/orchestrator/docs/bb-live-overview.png",
-        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-3/orchestrator/docs/bb-live-comparison.png"
+        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-4/orchestrator/docs/bb-live-overview.png",
+        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-4/orchestrator/docs/bb-live-iphone-choices.png",
+        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-4/orchestrator/docs/bb-live-iphone-overview.png",
+        "https://raw.githubusercontent.com/MarenaMarco/bb-orchestrator/bb-live-preview-4/orchestrator/docs/bb-live-comparison.png"
       ]
     }
   ]

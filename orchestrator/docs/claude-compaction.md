@@ -28,7 +28,7 @@ The change does not clear model context, delete messages, retry failed work or s
 
 ## Check a conversation
 
-1. Run `bb plugin list` and check for `orchestrator` version `2.1.6-bblive.3` when using the [Preview 3 installation](../../README.md#install).
+1. Run `bb plugin list` and check for `orchestrator` version `2.1.6-bblive.4` when using the [Preview 4 installation](../../README.md#install).
 2. Inspect a single thread with `bb thread context <thread-id>` and `bb thread log <thread-id>`. Context usage is an estimate and can lag a compaction.
 3. To check the raw events around an incident, run `bb thread log <thread-id> --json --after-seq <sequence> --limit 100` with a sequence just before the failure. Keep the output private. Compare `thread/compacted` events with recovery messages. A stream of closed compaction items alone should produce no automatic recovery messages. If a provider login has expired, reconnect that account in Account Pooler.
 4. If the thread still exceeds its context window, inspect the failed turn and running background tasks before intervening. Export a private backup with `bb thread export <thread-id> -o <private-path>.jsonl.zst`. Treat the export as sensitive. A context reset discards the model’s working memory and is never required to install this fix.
