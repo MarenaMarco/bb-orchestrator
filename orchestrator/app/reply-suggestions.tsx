@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowUpLeft, Sparkles, Star, X } from "lucide-react";
 import { useComposers } from "@get-bb/plugin-sdk/app";
 import { replyOptions, type ReplyOption, type ReplySource } from "./next-reply.ts";
+import { VisualButton } from "./ui/visual-button.tsx";
 import { fingerprint } from "./chat-state.ts";
 
 // ThreadChat owns the editor. Mount a sibling of its layout inside the current pane's
@@ -108,13 +109,13 @@ function ReplyStrip({ options, choose, dismiss }: { options: ReplyOption[]; choo
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-stretch gap-1">
         {options.map((item, i) => (
-          <button
+          <VisualButton
             type="button"
             key={item.label}
             title={item.draft}
             aria-label={(item.recommended ? "Recommended · " : "") + "Draft reply · " + item.label}
             className={
-              "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs leading-4 hover:bg-muted focus-visible:outline-1 pointer-coarse:min-h-11 " +
+              "flex min-w-0 items-center justify-start gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs leading-4 hover:bg-muted focus-visible:outline-1 pointer-coarse:min-h-11 " +
               (multiple
                 ? "border bg-background/60 pointer-coarse:flex-1 pointer-coarse:basis-[28%] "
                 : "flex-1 text-muted-foreground hover:text-foreground ") +
@@ -131,17 +132,17 @@ function ReplyStrip({ options, choose, dismiss }: { options: ReplyOption[]; choo
             )}
             <span className="min-w-0 [overflow-wrap:anywhere]">{item.label}</span>
             {!multiple && <ArrowUpLeft className="ml-auto size-3.5 shrink-0" />}
-          </button>
+          </VisualButton>
         ))}
       </div>
-      <button
+      <VisualButton
         type="button"
         aria-label="Dismiss suggested replies"
         className="flex size-7 pointer-coarse:size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
         onClick={dismiss}
       >
         <X size={14} />
-      </button>
+      </VisualButton>
     </div>
   );
 }

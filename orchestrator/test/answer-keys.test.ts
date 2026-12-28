@@ -193,13 +193,33 @@ test("a digit after an earlier pick drops it: Enter then sends nothing", () => {
   assert.deepEqual(p.sent, []);
 });
 
+// The native editor owns its DOM, so React uses a portal even for content inside the pane.
+// Exclude only this precise in-pane call from the external overlay count.
+const inComposer = /createPortal\(<ReplyStrip [^>]*\/>, slot\)/g;
+
+test("reply actions stay inside the current composer and do not submit on Enter", () => {
+  const src = read("app/reply-suggestions.tsx");
+  assert.equal([...src.matchAll(inComposer)].length, 1);
+  assert.match(src, /const pane = root\.current;/);
+  assert.match(src, /const box = pane\?\.querySelector\("\[data-scroll-footer\] \[data-app-composer\] \[data-promptbox\]"\)/);
+  assert.match(src, /box\.prepend\(node\)/);
+  assert.match(src, /setSlot\(node\)/);
+  assert.match(src, /const slot = usePromptSlot\(root, enabled\)/);
+  assert.match(src, /onKeyDown=\{\(e\) => e\.stopPropagation\(\)\}/);
+  const buttons = [...src.matchAll(/<VisualButton\s+([^>]+)/g)];
+  assert.equal(buttons.length, 2, "the reply and dismiss controls");
+  for (const button of buttons) assert.match(button[1], /type="button"/);
+  assert.doesNotMatch(src, /\.send\(|\.submit\(|\.requestSubmit\(/);
+});
+
 test("our dialogs and popovers are drawn outside the panel, and a number there still gates Enter", () => {
   assert.match(read("app/ui/utils.ts"), /export const PORTAL = \{[^}]*"data-orch-portal": ""/);
   const portaled = sources.filter((f) => /<\w+\.Portal\b|createPortal\(/.test(read(f)));
   for (const f of ["app/ui/dialog.tsx", "app/ui/dropdown-menu.tsx", "app/ui/select.tsx", "app/image-popout.tsx"]) assert.ok(portaled.includes(f), `${f} draws outside the panel`);
   for (const f of portaled) {
     const src = read(f);
-    const opened = [...src.matchAll(/<\w+\.Portal\b|createPortal\(/g)].length;
+    const overlays = f === "app/reply-suggestions.tsx" ? src.replace(inComposer, "") : src;
+    const opened = [...overlays.matchAll(/<\w+\.Portal\b|createPortal\(/g)].length;
     assert.ok(src.split("{...PORTAL}").length - 1 >= opened, `${f}: everything drawn outside the panel spreads PORTAL, which marks it as ours`);
   }
   const app = read("app.tsx");
