@@ -2786,8 +2786,8 @@ export default async function plugin(bb: BbPluginApi) {
   async function pushRecoveryView(
     threadId: string,
     expectedAddress: string,
-    meta: { seq: number; reason: string; forceQueue?: boolean; signal?: AbortSignal },
-  ): Promise<"sent" | "skip" | "held"> {
+    meta: { seq: number; reason: string; forceQueue?: boolean; activeOnly?: boolean; signal?: AbortSignal },
+  ): Promise<"sent" | "skip" | "held" | "suppressed"> {
     if (disposed) return "skip";
     const cur = engine.agentByThread(threadId);
     if (!cur || cur.address !== expectedAddress || cur.status === "archived") return "skip";
@@ -2806,6 +2806,9 @@ export default async function plugin(bb: BbPluginApi) {
     const fresh = engine.agentByThread(threadId);
     if (!fresh || fresh.address !== expectedAddress || fresh.status === "archived") return "skip";
     if (fresh.status === "stopped" || engine.moveHolds(threadId) || (fresh.project && engine.project(fresh.project)?.heldAt)) return "held";
+    // Never turn an ended Claude turn into a new paid turn. The next
+    // normal input already receives the current inbox through the instructions.
+    if (meta.activeOnly && liveStatus !== "active") return "suppressed";
     const resumeHint =
       fresh.role === "lead"
         ? "Resume your current step; if nothing needs immediate action, keep your reply silent or to one short line:"
@@ -2826,6 +2829,7 @@ export default async function plugin(bb: BbPluginApi) {
       )) as typeof res;
     } catch (e) {
       if (mode !== "steer-if-active" || !isSteerFallbackError(e)) throw e;
+      if (meta.activeOnly) return "suppressed";
       usedMode = "queue-if-active";
       res = (await compactTimed(
         () => bb.sdk.threads.send({ threadId: fresh.threadId, mode: "queue-if-active", input }),
@@ -2899,9 +2903,20 @@ export default async function plugin(bb: BbPluginApi) {
     after: number | null,
     signal?: AbortSignal,
     onMessage?: (sample: MessageSample) => void,
-  ): Promise<{ maxSeq: number; events: CompactAnchor[]; foundAny: boolean; drained: boolean }> {
+  ): Promise<{ maxSeq: number; events: CompactAnchor[]; lastWork: number; foundAny: boolean; drained: boolean }> {
     const events: CompactAnchor[] = [];
     let maxSeq = after ?? 0;
+    let lastWork = 0;
+    const observeWork = (row: CompactEvRow, seq: number) => {
+      if (row.type !== "item/completed") return;
+      switch (row.data?.item?.type) {
+        case "agentMessage":
+        case "commandExecution":
+        case "fileChange":
+        case "toolCall":
+          lastWork = Math.max(lastWork, seq);
+      }
+    };
     let foundAny = false;
     const types = ["thread/compacted", "item/completed"] as const;
 
@@ -2934,6 +2949,7 @@ export default async function plugin(bb: BbPluginApi) {
           if (createdAt !== null && createdAt < loadedAt) {
             sawOlder = true;
           } else {
+            observeWork(r, s);
             const kind = compactionKind(r);
             if (kind) events.push({ seq: s, kind, createdAt });
           }
@@ -2951,7 +2967,7 @@ export default async function plugin(bb: BbPluginApi) {
         before = pageMin;
       }
       events.sort((x, y) => x.seq - y.seq);
-      return { maxSeq, events, foundAny, drained };
+      return { maxSeq, events, lastWork, foundAny, drained };
     }
 
     let cursor = after;
@@ -2977,6 +2993,7 @@ export default async function plugin(bb: BbPluginApi) {
         foundAny = true;
         if (s > maxSeq) maxSeq = s;
         if (s > pageMax) pageMax = s;
+        observeWork(r, s);
         if (onMessage && r.type === "item/completed" && r.data?.item?.type === "agentMessage") {
           const sample = observeMessage(s, parseEventTime(r.createdAt), r.data.item, Date.now());
           if (sample) onMessage(sample);
@@ -2990,7 +3007,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
 
     events.sort((x, y) => x.seq - y.seq);
-    return { maxSeq, events, foundAny, drained };
+    return { maxSeq, events, lastWork, foundAny, drained };
   }
 
   const mergePending = (map: Map<string, CompactTrigger>, threadId: string, opts: CompactTrigger) => {
@@ -3021,7 +3038,7 @@ export default async function plugin(bb: BbPluginApi) {
       const collect = startAgent.role === "lead" ? (sample: MessageSample) => {
         if (!latest.message || sample.seq > latest.message.seq) latest.message = sample;
       } : undefined;
-      const { maxSeq, events, foundAny, drained } = await scanCompactions(threadId, scanFrom, signal, collect);
+      const { maxSeq, events, lastWork, foundAny, drained } = await scanCompactions(threadId, scanFrom, signal, collect);
       if (disposed || signal?.aborted) return;
       if (latest.message && leadReports.accept(threadId, latest.message)) {
         reads.bump();
@@ -3037,8 +3054,16 @@ export default async function plugin(bb: BbPluginApi) {
         if (after === null && drained) engine.setCompactCursor(threadId, 0);
         return;
       }
-      const prevAnchor = engine.compactLast(threadId);
-      const { episodes, nextAnchor } = compactionEpisodes(events, prevAnchor);
+      // Claude also closes a contextCompaction item when a turn fails or
+      // is interrupted. Only thread/compacted confirms a new context. Keep
+      // item-only providers on their existing split-pair detection path.
+      const claude = events.length > 0 && typeof bb.sdk.threads.get === "function" &&
+        (await compactTimed((sig) => bb.sdk.threads.get({ threadId, signal: sig }), signal))?.providerId === "claude-code";
+      if (disposed || signal?.aborted) return;
+      const boundary = lastWork > 0 || claude ? engine.claudeRecoveryBoundary(threadId) : 0;
+      if (boundary && lastWork > boundary) engine.setClaudeRecoveryBoundary(threadId, 0);
+      const confirmed = claude ? events.filter((e) => e.kind === "thread") : events;
+      const { episodes, nextAnchor } = compactionEpisodes(confirmed, claude ? null : engine.compactLast(threadId));
       const pushedFrom = engine.compactPushedFrom(threadId);
       const pushedAt = engine.compactPushedAt(threadId);
       let consumedPush = false;
@@ -3056,14 +3081,20 @@ export default async function plugin(bb: BbPluginApi) {
         if (stalePush) expiredPush = true;
         needsPush = true;
       }
-      if (needsPush) {
+      // A fresh view can itself trigger compaction on a full context. Deliver
+      // once until the agent does work. A late scan must not replay an old view.
+      const ended = trigger.reason === "thread.failed" || trigger.reason === "turn.failed" || trigger.reason === "thread.idle";
+      const redundant = lastWork > lastEpisodeSeq || (boundary > 0 && lastWork <= boundary);
+      if (needsPush && !(claude && (ended || redundant))) {
         const pushed = await pushRecoveryView(threadId, startAgent.address, {
           seq: lastEpisodeSeq,
           reason: trigger.reason,
+          activeOnly: claude,
           signal,
         });
         if (disposed || signal?.aborted) return;
-        if (pushed !== "sent") return;
+        if (pushed === "held" || pushed === "skip") return;
+        if (claude && pushed === "sent") engine.setClaudeRecoveryBoundary(threadId, lastEpisodeSeq);
       }
       if (disposed || signal?.aborted) return;
       if (consumedPush || expiredPush) engine.clearCompactPushedFrom(threadId);

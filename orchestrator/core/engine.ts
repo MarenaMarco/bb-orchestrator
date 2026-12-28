@@ -8317,6 +8317,16 @@ export class Engine {
     this.setCursor(`compact.seq:${threadId}`, seq);
   }
 
+  // Persist the recovery boundary across plugin reloads. Only actual work
+  // (not a compaction, a retry or our own input) re-arms automatic delivery.
+  claudeRecoveryBoundary(threadId: string): number {
+    return this.cursor(`compact.claude_boundary:${threadId}`) ?? 0;
+  }
+
+  setClaudeRecoveryBoundary(threadId: string, seq: number): void {
+    this.setCursor(`compact.claude_boundary:${threadId}`, seq);
+  }
+
   compactPushedFrom(threadId: string): number | null {
     return this.cursor(`compact.pushed_from:${threadId}`);
   }

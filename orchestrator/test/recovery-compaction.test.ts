@@ -17,7 +17,7 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 type MockEvent = { seq: number; type: string; createdAt?: number | string; data?: Record<string, unknown> };
 type SendReq = { threadId: string; mode?: string; input: { type: string; text?: string; visibility?: string }[]; signal?: AbortSignal };
 type EventQuery = { threadId: string; types?: string[]; afterSeq?: string; beforeSeq?: string; order?: string; limit?: string; signal?: AbortSignal };
-type ThreadState = { status?: string; archivedAt?: number | null; visibility?: string; projectId?: string; environmentId?: string | null; parentThreadId?: string | null };
+type ThreadState = { providerId?: string; status?: string; archivedAt?: number | null; visibility?: string; projectId?: string; environmentId?: string | null; parentThreadId?: string | null };
 
 function listEvents(rows: readonly MockEvent[], q: EventQuery): MockEvent[] {
   const after = q.afterSeq ? Number(q.afterSeq) : 0;
@@ -106,6 +106,7 @@ async function bootPlugin(opts: {
                 return {
                   id: threadId,
                   status: st?.status ?? "idle",
+                  providerId: st?.providerId,
                   archivedAt: st?.archivedAt ?? null,
                   visibility: st?.visibility ?? "visible",
                   projectId: st?.projectId ?? "proj_1",
@@ -190,6 +191,97 @@ async function bootPlugin(opts: {
     emit,
   };
 }
+
+test("Claude ignores failed compaction items, even in a paginated backlog, and never wakes an ended turn", async () => {
+  const root = mkdtempSync(join(scratch, "claude-ended-"));
+  const file = join(root, "data.db");
+  const raw = new DatabaseSync(file);
+  const pre = new Engine(raw as never, { now: Date.now, deliver: async () => ({ delivery: "sent" as const }), mirror: () => {}, changed: () => {}, log: () => {} }, { batchInbox: true });
+  const t = "T-ended";
+  pre.register(t, "lead", "cedar");
+  pre.setCompactCursor(t, 0);
+  const rows: MockEvent[] = Array.from({ length: 780 }, (_, i) => ({
+    seq: i + 1, type: "item/completed", data: { item: { type: "contextCompaction" } },
+  }));
+  const state = { providerId: "claude-code", status: "active" };
+  const h = await bootPlugin({ root, raw, file, byThread: new Map([[t, rows]]), threadState: new Map([[t, state]]) });
+  try {
+    await h.emit("experimental_thread.events", { thread: { id: t }, sequence: 780 });
+    assert.equal(pre.compactCursor(t), 780);
+    assert.equal(h.sends.length, 0, "an item closure does not confirm compaction");
+    // The provider can still say active when the terminal event reaches us.
+    rows.push({ seq: 781, type: "thread/compacted" });
+    await h.emit("thread.failed", { thread: { id: t }, error: "context too large" });
+    assert.equal(pre.compactCursor(t), 781);
+    state.status = "idle";
+    rows.push({ seq: 782, type: "thread/compacted" });
+    await h.emit("thread.idle", { thread: { id: t } });
+    assert.equal(pre.compactCursor(t), 782);
+    state.status = "error";
+    rows.push({ seq: 783, type: "thread/compacted" });
+    await h.emit("experimental_thread.events", { thread: { id: t }, sequence: 783 });
+    assert.equal(pre.compactCursor(t), 783);
+    assert.equal(h.sends.length, 0, "failure and idle catch-up must not start a new turn");
+  } finally {
+    h.dispose();
+    raw.close();
+  }
+});
+
+test("Claude confirms split pairs, persists the per-thread guard and re-arms only after useful work", async () => {
+  const root = mkdtempSync(join(scratch, "claude-progress-"));
+  const file = join(root, "data.db");
+  const raw = new DatabaseSync(file);
+  const pre = new Engine(raw as never, { now: Date.now, deliver: async () => ({ delivery: "sent" as const }), mirror: () => {}, changed: () => {}, log: () => {} }, { batchInbox: true });
+  const t = "T-cos";
+  pre.register(t, "cos", null);
+  pre.setCompactCursor(t, 0);
+  const rows: MockEvent[] = [];
+  const opts = { root, raw, file, byThread: new Map([[t, rows]]), threadState: new Map([[t, { providerId: "claude-code", status: "active" }]]) };
+  const scan = async (seq: number) => {
+    const h = await bootPlugin(opts);
+    try {
+      await h.emit("experimental_thread.events", { thread: { id: t }, sequence: seq });
+      return h.sends.map((r) => r.mode);
+    } finally {
+      h.dispose();
+    }
+  };
+  try {
+    rows.push({ seq: 1, type: "item/completed", data: { item: { type: "contextCompaction" } } });
+    assert.deepEqual(await scan(1), []);
+    rows.push({ seq: 2, type: "thread/compacted" });
+    assert.deepEqual(await scan(2), ["steer-if-active"]);
+    rows.push({ seq: 3, type: "item/completed", data: { item: { type: "userMessage" } } },
+      { seq: 4, type: "item/completed", data: { item: { type: "contextCompaction" } } },
+      { seq: 5, type: "thread/compacted" });
+    assert.deepEqual(await scan(5), [], "the injected message and another boundary cannot create a loop");
+    rows.push({ seq: 6, type: "item/completed", data: { item: { type: "toolCall" } } });
+    assert.deepEqual(await scan(6), []);
+    rows.push({ seq: 7, type: "thread/compacted" });
+    assert.deepEqual(await scan(7), ["steer-if-active"]);
+    rows.push({ seq: 8, type: "thread/compacted" },
+      { seq: 9, type: "item/completed", data: { item: { type: "commandExecution" } } });
+    assert.deepEqual(await scan(9), [], "work already resumed after the late boundary");
+    assert.equal(pre.compactCursor(t), 9);
+
+    const attempts: string[] = [];
+    const busy = await bootPlugin({ ...opts, onSend: async (req) => {
+      attempts.push(req.mode ?? "");
+      throw new Error("steer unsupported for provider");
+    } });
+    try {
+      rows.push({ seq: 10, type: "thread/compacted" });
+      await busy.emit("experimental_thread.events", { thread: { id: t }, sequence: 10 });
+      assert.deepEqual(attempts, ["steer-if-active"], "no queued follow-up if the live turn rejects steering");
+      assert.equal(pre.compactCursor(t), 10);
+    } finally {
+      busy.dispose();
+    }
+  } finally {
+    raw.close();
+  }
+});
 
 test("mid-turn compaction pushes immediately on experimental_thread.events, selectively falls back on steer error, logs observably, and deduplicates split pairs and ISO timestamps", async () => {
   const root = mkdtempSync(join(scratch, "mid-turn-"));
